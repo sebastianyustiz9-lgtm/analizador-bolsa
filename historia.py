@@ -107,6 +107,13 @@ def elegir(f, n=20):
     return {m: list(f.loc[v.dropna().sort_values(ascending=False).index[:n], "t"]) for m, v in k.items()}
 
 
+def votos(f):
+    """Cuántos maestros aprueban de verdad (todas sus reglas), igual que en la app. Sin O'Neil: pide datos trimestrales."""
+    ey, pb = f.ey.rank(pct=True), f.pb.where(f.pb > 0).rank(pct=True)
+    v = [f.g_ >= 6, f.b_ >= 6, f.l_ >= 4, f.s_ >= 6, (f.roc >= .25) & (ey >= .8), (ey >= .9), (pb >= .8) & (f.fs >= 7)]
+    return sum(x.fillna(False).astype(int) for x in v)
+
+
 # ---------- prueba histórica ----------
 def foto(tablas, meta, cierre, ajus, cortes, T):
     """Mide a todas las empresas en la fecha T con lo que se sabía ese día."""
@@ -157,8 +164,13 @@ def prueba(tablas, meta, cierre, ajus, cortes, spy, hoy, n=20, costo=.001):
         for m, l in elegir(f, n).items():
             if len(l) < 10: continue
             ms[m] = f[f.t.isin(l)].r.mean() - 2 * costo * len(set(l) - prev.get(m, set())) / len(l); prev[m] = set(l)
-        r.append({"ma": ms, "y": y + 1, "m": q.r.mean() - 2 * costo * cam, "u": f.r.mean(), "s": spy[T1] / spy[T0] - 1, "peor": f.tail(n).r.mean(), "emp": len(f)})
-        print(y + 1, {k: round(v, 3) for k, v in r[-1].items() if k != "ma"}, {k: round(v, 3) for k, v in ms.items()})
+        # Reglas fijadas antes de ver el resultado: 2 o más y 3 o más maestros, con y sin precio en alza
+        vo = votos(f); co = {}
+        for k, c in {"dos": vo >= 2, "tres": vo >= 3, "dos_alza": (vo >= 2) & (f.s200 > 0), "tres_alza": (vo >= 3) & (f.s200 > 0)}.items():
+            q2 = f[c]; nuevas = len(set(q2.t) - prev.get(k, set())) / max(len(q2), 1); prev[k] = set(q2.t)
+            co[k] = {"n": len(q2), "r": q2.r.mean() - 2 * costo * nuevas if len(q2) else None, "mal": (q2.r < -.2).mean() if len(q2) else None, "pie": (q2.r < 0).mean() if len(q2) else None}
+        r.append({"co": co, "malu": (f.r < -.2).mean(), "pieu": (f.r < 0).mean(), "ma": ms, "y": y + 1, "m": q.r.mean() - 2 * costo * cam, "u": f.r.mean(), "s": spy[T1] / spy[T0] - 1, "peor": f.tail(n).r.mean(), "emp": len(f)})
+        print(y + 1, {k: round(v, 3) for k, v in r[-1].items() if k not in ("ma", "co")}, {k: round(v, 3) for k, v in ms.items()})
     return r
 
 
