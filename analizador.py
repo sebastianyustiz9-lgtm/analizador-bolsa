@@ -417,7 +417,7 @@ def fondos(precios=None):
         if s not in precios or precios[s].notna().sum() < 260: continue
         x = precios[s].dropna(); an = lambda a: (1 + cambio(x, 12 * a)) ** (1 / a) - 1; ca = x / x.cummax() - 1; m = ca.idxmin()
         o.append({"s": s, "n": n, "co": costo.get(s), "a1": an(1), "a5": an(5), "a10": an(10), "ca": ca.min(), "cy": m.year, "de": x.index[0].year,
-          "hoy": ca.iloc[-1], "s200": x.iloc[-1] / x.iloc[-200:].mean() - 1})
+          "pr": x.iloc[-1], "hoy": ca.iloc[-1], "s200": x.iloc[-1] / x.iloc[-200:].mean() - 1})
     return o
 
 def limpio(o):
@@ -458,7 +458,9 @@ def main():
     try: fo = fondos(precios.rename(columns={"SPY": "IVV"}) if ej else None)
     except Exception as x: print("sin fondos", type(x).__name__, x); fo = []
     rg = json.loads((AQUI / "reglas.json").read_text()) if (AQUI / "reglas.json").exists() else None
-    d = limpio({"rg": rg, "gv": grupo_verde(emp, precios), "maes": MAESTROS, "fo": fo, "pru": hi.get("pru") if HISTORIA_REVISADA else None, "bk": hi.get("bk") or json.loads((AQUI / "berkshire.json").read_text()), "sen": sen, "ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
+    # Cierres del S&P 500 (con dividendos) para comparar las compras propias de cada visitante
+    ivv = precios["SPY"].dropna().iloc[-500:]; ivv = [[str(i.date()), round(float(v), 2)] for i, v in ivv.items()]
+    d = limpio({"ivv": ivv, "rg": rg, "gv": grupo_verde(emp, precios), "maes": MAESTROS, "fo": fo, "pru": hi.get("pru") if HISTORIA_REVISADA else None, "bk": hi.get("bk") or json.loads((AQUI / "berkshire.json").read_text()), "sen": sen, "ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
       "car": {"inicio": c["inicio"], "hist": c["hist"], "pos": list(c["pos"])}})
     js = json.dumps(d, ensure_ascii=False, allow_nan=False)
     sal = AQUI / ("ejemplo.html" if ej else "index.html")
