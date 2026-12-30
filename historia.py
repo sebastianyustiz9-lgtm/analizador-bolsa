@@ -107,6 +107,13 @@ def elegir(f, n=20):
     return {m: list(f.loc[v.dropna().sort_values(ascending=False).index[:n], "t"]) for m, v in k.items()}
 
 
+def diez(t, votos, barata, sec, n=10, tope=2):
+    """Las 10 del portafolio: más maestros primero; si empatan, la más barata; máximo 2 por sector. La usan la prueba y la app."""
+    o, c = [], {}
+    for v, b, x, s in sorted(zip(votos, barata, t, sec), key=lambda z: (-z[0], -(z[1] if z[1] == z[1] else -9), z[2])):
+        if v >= 2 and c.get(s, 0) < tope and len(o) < n: o.append(x); c[s] = c.get(s, 0) + 1
+    return o
+
 def votos(f):
     """Cuántos maestros aprueban de verdad (todas sus reglas), igual que en la app. Sin O'Neil: pide datos trimestrales."""
     ey, pb = f.ey.rank(pct=True), f.pb.where(f.pb > 0).rank(pct=True)
@@ -169,6 +176,13 @@ def prueba(tablas, meta, cierre, ajus, cortes, spy, hoy, n=20, costo=.001):
         for k, c in {"dos": vo >= 2, "tres": vo >= 3, "dos_alza": (vo >= 2) & (f.s200 > 0), "tres_alza": (vo >= 3) & (f.s200 > 0)}.items():
             q2 = f[c]; nuevas = len(set(q2.t) - prev.get(k, set())) / max(len(q2), 1); prev[k] = set(q2.t)
             co[k] = {"n": len(q2), "r": q2.r.mean() - 2 * costo * nuevas if len(q2) else None, "mal": (q2.r < -.2).mean() if len(q2) else None, "pie": (q2.r < 0).mean() if len(q2) else None}
+        l = diez(f.t, vo, f.nor, f.sec); q3 = f[f.t.isin(l)]; nu = len(set(l) - prev.get("diez", set())) / max(len(l), 1); prev["diez"] = set(l)
+        az = np.random.default_rng(y); dd = f[vo >= 2].r.values
+        co["diez"] = {"n": len(l), "r": q3.r.mean() - 2 * costo * nu, "mal": (q3.r < -.2).mean(), "pie": (q3.r < 0).mean(), "l": l,
+          "azar": sorted(float(az.choice(dd, min(10, len(dd)), replace=False).mean()) for _ in range(400))[::20]}
+        # Lo peor que cayeron juntas dentro del año, con dinero repartido por igual
+        w = pd.DataFrame({t: ajus[t].loc[T0:T1] for t in l}).ffill(); w = (w / w.iloc[0]).mean(axis=1); co["diez"]["cur"] = [round(float(x), 4) for x in w.resample("ME").last()]; co["diez"]["cae"] = float((w / w.cummax() - 1).min())
+        print("diez", y + 1, len(l), round(co["diez"]["r"], 3), l)
         r.append({"co": co, "malu": (f.r < -.2).mean(), "pieu": (f.r < 0).mean(), "ma": ms, "y": y + 1, "m": q.r.mean() - 2 * costo * cam, "u": f.r.mean(), "s": spy[T1] / spy[T0] - 1, "peor": f.tail(n).r.mean(), "emp": len(f)})
         print(y + 1, {k: round(v, 3) for k, v in r[-1].items() if k not in ("ma", "co")}, {k: round(v, 3) for k, v in ms.items()})
     return r
