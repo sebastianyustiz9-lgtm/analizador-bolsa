@@ -4,7 +4,7 @@ import io, json, os, sys, time, datetime as dt, re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 import numpy as np, pandas as pd
-from analizador import LISTA_EEUU, REPETIDAS, SECTOR, PESOS, pct, prom, limpio, num, valor
+from analizador import diez, LISTA_EEUU, REPETIDAS, SECTOR, PESOS, pct, prom, limpio, num, valor
 
 AQUI = Path(__file__).parent
 np.seterr(all="ignore")   # dividir por cero da infinito o vacío, no detiene la prueba
@@ -106,13 +106,6 @@ def elegir(f, n=20):
     k["piotroski"] = f.fs.where((f.pb > 0) & (f.pb.rank(pct=True) >= .8)) + b
     return {m: list(f.loc[v.dropna().sort_values(ascending=False).index[:n], "t"]) for m, v in k.items()}
 
-
-def diez(t, votos, barata, sec, n=10, tope=2):
-    """Las 10 del portafolio: más maestros primero; si empatan, la más barata; máximo 2 por sector. La usan la prueba y la app."""
-    o, c = [], {}
-    for v, b, x, s in sorted(zip(votos, barata, t, sec), key=lambda z: (-z[0], -(z[1] if z[1] == z[1] else -9), z[2])):
-        if v >= 2 and c.get(s, 0) < tope and len(o) < n: o.append(x); c[s] = c.get(s, 0) + 1
-    return o
 
 def votos(f):
     """Cuántos maestros aprueban de verdad (todas sus reglas), igual que en la app. Sin O'Neil: pide datos trimestrales."""

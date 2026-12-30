@@ -436,6 +436,24 @@ def mas(r, precios):
 # Nombres abreviados en los informes de la SEC que no calzan solos con su símbolo
 ABREV = {"Bank Of Amer": "BAC", "Occidental Pete": "OXY", "Seagate": "STX", "Taiwan Semiconductor": "TSM", "Elevance": "ELV", "Union Pac": "UNP", "Ge Aerospace": "GE", "Canadian Natl": "CNI", "Martin Marietta": "MLM",
  "Vulcan": "VMC", "Mastercard": "MA", "Veeva": "VEEV", "Texas Instrs": "TXN", "Crh ": "CRH", "Capital One": "COF", "Live Nation": "LYV", "Kkr": "KKR", "Oreilly": "ORLY"}
+def diez(t, votos, barata, sec, n=10, tope=2):
+    """Las 10 del portafolio: más maestros primero; si empatan, la más barata; máximo 2 por sector. La usan la prueba y la app."""
+    o, c = [], {}
+    for v, b, x, s in sorted(zip(votos, barata, t, sec), key=lambda z: (-z[0], -(z[1] if z[1] == z[1] else -9), z[2])):
+        if v >= 2 and c.get(s, 0) < tope and len(o) < n: o.append(x); c[s] = c.get(s, 0) + 1
+    return o
+
+
+def portafolio(emp, t, ruta, hoy):
+    """La lista de 10 se renueva una vez al mes, para que no cambie cada día. [símbolos, fecha en que se armó]"""
+    g = json.loads(ruta.read_text()) if ruta.exists() else {}
+    if g.get("mes") != hoy[:7]:
+        iO = [m["id"] for m in MAESTROS].index("oneil"); E = [e for e in emp if e["p"] == "Estados Unidos" and e.get("pr")]
+        v = [sum(not set(x) & {"0", "-"} for i, x in enumerate(e["co"]) if i != iO) for e in E]
+        l = diez([e["s"] for e in E], v, [float(t.at[e["s"], "normal"] / t.at[e["s"], "marketCap"]) if e["s"] in t.index else float("nan") for e in E], [e["sec"] for e in E])
+        if len(l) >= 8 or not g: g = {"mes": hoy[:7], "f": hoy, "l": l}; ruta.write_text(json.dumps(g))
+    return {"l": [s for s in g["l"] if any(e["s"] == s for e in emp)], "f": g["f"]}
+
 def compras(emp, ruta):
     """Compras de directivos por empresa: [personas distintas, dólares en total, las 4 más grandes]. Bajo 10.000 dólares no cuenta."""
     c = json.loads(ruta.read_text())["c"] if ruta.exists() else {}
@@ -500,7 +518,10 @@ def main():
     # Cierres del S&P 500 (con dividendos) para comparar las compras propias de cada visitante
     ivv = precios["SPY"].dropna().iloc[-500:]; ivv = [[str(i.date()), round(float(v), 2)] for i, v in ivv.items()]
     compras(emp, AQUI / "directivos.json")
-    d = limpio({"gr": carteras(hi.get("gr"), emp), "ivv": ivv, "rg": rg, "gv": grupo_verde(emp, precios), "maes": MAESTROS, "fo": fo, "pru": hi.get("pru") if HISTORIA_REVISADA else None, "bk": hi.get("bk") or json.loads((AQUI / "berkshire.json").read_text()), "sen": sen, "ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
+    pl = portafolio(emp, t, AQUI / ("plan_ejemplo.json" if ej else "plan.json"), hoy)
+    for x in hi.get("pru") or []:
+        for k in ("azar", "cur", "l"): x.get("co", {}).get("diez", {}).pop(k, None)
+    d = limpio({"plan": pl, "gr": carteras(hi.get("gr"), emp), "ivv": ivv, "rg": rg, "gv": grupo_verde(emp, precios), "maes": MAESTROS, "fo": fo, "pru": hi.get("pru") if HISTORIA_REVISADA else None, "bk": hi.get("bk") or json.loads((AQUI / "berkshire.json").read_text()), "sen": sen, "ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
       "car": {"inicio": c["inicio"], "hist": c["hist"], "pos": list(c["pos"])}})
     js = json.dumps(d, ensure_ascii=False, allow_nan=False)
     sal = AQUI / ("ejemplo.html" if ej else "index.html")
