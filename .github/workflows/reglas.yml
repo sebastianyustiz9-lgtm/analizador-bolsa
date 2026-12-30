@@ -1,0 +1,23 @@
+name: Probar las reglas de precio
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 13 2 * *"
+permissions:
+  contents: write
+concurrency: analizar
+jobs:
+  reglas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements.txt
+      - run: python -u reglas.py
+      - run: |
+          git config user.name "robot-analizador"
+          git config user.email "actions@users.noreply.github.com"
+          git add reglas.json
+          git diff --cached --quiet || (git commit -m "Prueba de reglas de precio" && git pull --rebase && git push)
