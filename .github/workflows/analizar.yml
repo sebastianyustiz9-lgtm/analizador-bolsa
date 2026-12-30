@@ -1,0 +1,23 @@
+name: Analizar la bolsa
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 22 * * 1-5"   # lunes a viernes, después del cierre de Nueva York
+permissions:
+  contents: write
+concurrency: analizar
+jobs:
+  analizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements.txt
+      - run: python analizador.py
+      - run: |
+          git config user.name "robot-analizador"
+          git config user.email "actions@users.noreply.github.com"
+          git add index.html datos.json cartera.json balances.json
+          git diff --cached --quiet || (git commit -m "Análisis del día" && git push)

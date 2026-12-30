@@ -1,0 +1,278 @@
+"""Analizador de la bolsa: puntúa empresas con reglas de inversionistas conocidos.
+Uso:  python analizador.py            (datos reales)
+      python analizador.py --ejemplo  (empresas inventadas, para probar)
+No compra ni vende nada. La cartera es ficticia."""
+import io, json, sys, time, datetime as dt, urllib.parse, xml.etree.ElementTree as ET
+from pathlib import Path
+import numpy as np, pandas as pd
+
+AQUI = Path(__file__).parent
+LISTA_EEUU = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"
+CHILE = {"SQM-B.SN": "SQM", "CHILE.SN": "Banco de Chile", "BSANTANDER.SN": "Banco Santander Chile", "BCI.SN": "Bci",
+ "ITAUCL.SN": "Itaú Chile", "CENCOSUD.SN": "Cencosud", "FALABELLA.SN": "Falabella", "COPEC.SN": "Empresas Copec",
+ "CMPC.SN": "CMPC", "ENELAM.SN": "Enel Américas", "ENELCHILE.SN": "Enel Chile", "COLBUN.SN": "Colbún",
+ "LTM.SN": "LATAM Airlines", "PARAUCO.SN": "Parque Arauco", "MALLPLAZA.SN": "Mallplaza", "CENCOMALLS.SN": "Cencomalls",
+ "ANDINA-B.SN": "Embotelladora Andina", "CCU.SN": "CCU", "CONCHATORO.SN": "Concha y Toro", "AGUAS-A.SN": "Aguas Andinas",
+ "IAM.SN": "IAM", "ENTEL.SN": "Entel", "CAP.SN": "CAP", "VAPORES.SN": "Vapores", "QUINENCO.SN": "Quiñenco",
+ "ILC.SN": "ILC", "ECL.SN": "Engie Energía Chile", "RIPLEY.SN": "Ripley", "SMU.SN": "SMU", "SONDA.SN": "Sonda"}
+MERCADOS = {"SPY": "Estados Unidos (500 grandes)", "ECH": "Chile", "EWZ": "Brasil", "EWW": "México", "VGK": "Europa",
+ "EWJ": "Japón", "MCHI": "China", "INDA": "India", "XLK": "Tecnología", "XLV": "Salud", "XLF": "Finanzas",
+ "XLE": "Energía", "XLY": "Consumo no esencial", "XLP": "Consumo básico", "XLI": "Industria", "XLU": "Servicios básicos",
+ "XLB": "Materiales", "XLRE": "Inmobiliario", "XLC": "Comunicaciones", "GLD": "Oro", "COPX": "Mineras de cobre", "TLT": "Bonos largos de EE. UU."}
+SECTOR = {"Technology": "Tecnología", "Information Technology": "Tecnología", "Healthcare": "Salud", "Health Care": "Salud",
+ "Financial Services": "Finanzas", "Financials": "Finanzas", "Energy": "Energía", "Consumer Cyclical": "Consumo no esencial",
+ "Consumer Discretionary": "Consumo no esencial", "Consumer Defensive": "Consumo básico", "Consumer Staples": "Consumo básico",
+ "Industrials": "Industria", "Utilities": "Servicios básicos", "Basic Materials": "Materiales", "Materials": "Materiales",
+ "Real Estate": "Inmobiliario", "Communication Services": "Comunicaciones"}
+# Peso de cada método en el puntaje final (suman 1)
+PESOS = {"valor": .20, "calidad": .24, "solidez": .14, "crecimiento": .12, "magica": .10, "tendencia": .14, "estabilidad": .06}
+CAMPOS = ["trailingPE", "forwardPE", "priceToBook", "returnOnEquity", "returnOnAssets", "operatingMargins", "profitMargins",
+ "debtToEquity", "revenueGrowth", "earningsGrowth", "enterpriseToEbitda", "freeCashflow", "operatingCashflow", "marketCap",
+ "currentPrice", "currency", "financialCurrency", "sector", "shortName"]
+EXTRA = ["fscore", "bruta", "activos", "papel", "reparto"]   # salen de los balances anuales
+COMISION, INICIAL, N = .001, 10000.0, 10
+
+
+def num(x):
+    try:
+        x = float(x); return x if np.isfinite(x) else np.nan
+    except (TypeError, ValueError):
+        return np.nan
+
+
+# ---------- balances ----------
+def balances(tk):
+    """Solidez de Piotroski (0 a 9), ganancia bruta sobre activos (Novy-Marx) y crecimiento de activos (Cooper, Gulen y Schill)."""
+    return medir(tk.income_stmt, tk.balance_sheet, tk.cashflow)
+
+def medir(res, bal, caja):
+    def f(t, *nombres):
+        for n in nombres:
+            if t is not None and n in t.index:
+                v = t.loc[n].sort_index(ascending=False); v = v[v.notna()]
+                if len(v): return {k.year: float(x) for k, x in v.items()}
+        return {}
+    gan, act, bru = f(res, "Net Income"), f(bal, "Total Assets"), f(res, "Gross Profit")
+    ven, ope = f(res, "Total Revenue"), f(caja, "Operating Cash Flow", "Cash Flow From Continuing Operating Activities")
+    deu, ac, pc = f(bal, "Long Term Debt"), f(bal, "Current Assets"), f(bal, "Current Liabilities")
+    # Dinero devuelto a los accionistas: dividendos + recompras - acciones nuevas (Boudoukh y otros)
+    div, rec, emi = f(caja, "Cash Dividends Paid", "Common Stock Dividend Paid"), f(caja, "Repurchase Of Capital Stock"), f(caja, "Issuance Of Capital Stock")
+    acc = f(bal, "Ordinary Shares Number", "Share Issued")
+    if len(act) < 2: return {}
+    a = max(act); b = a - 1
+    if b not in act: return {}
+    q = lambda x, y, k: x[k] / y[k] if k in x and k in y and y[k] else np.nan
+    par = lambda u, v, op: np.nan if np.isnan(u) or np.isnan(v) else float(op(u, v))
+    ra, rb, ca = q(gan, act, a), q(gan, act, b), q(ope, act, a)
+    mas, menos = (lambda u, v: u > v), (lambda u, v: u < v)
+    sen = [par(ra, 0, mas), par(ca, 0, mas), par(ra, rb, mas), par(ca, ra, mas),
+      par(q(deu, act, a), q(deu, act, b), lambda u, v: u <= v), par(q(ac, pc, a), q(ac, pc, b), mas),
+      par(acc.get(a, np.nan), acc.get(b, np.nan), lambda u, v: u <= v * 1.005),
+      par(q(bru, ven, a), q(bru, ven, b), mas), par(q(ven, act, a), q(ven, act, b), mas)]
+    hay = [x for x in sen if not np.isnan(x)]
+    return {"fscore": sum(hay) / len(hay) * 9 if len(hay) >= 6 else None, "bruta": num(q(bru, act, a)), "activos": act[a] / act[b] - 1,
+      "papel": num(ra - ca),  # ganancia que no llegó en efectivo (Sloan): mientras más baja, mejor
+      "reparto": -div.get(a, 0) - rec.get(a, 0) - emi.get(a, 0) if a in ope else None}
+
+def con_balances(filas, yf, ruta):
+    """Los balances cambian poco: la primera vez se bajan todos y luego cada día se renueva una quinta parte."""
+    g = json.loads(ruta.read_text()) if ruta.exists() else {}
+    hoy = str(dt.date.today()); orden = sorted(filas, key=lambda x: g.get(x["simbolo"], {}).get("f", ""))
+    faltan = [x for x in orden if x["simbolo"] not in g]
+    for x in faltan + [x for x in orden if x["simbolo"] in g][:max(0, len(filas) // 5 - len(faltan))]:
+        try:
+            m = balances(yf.Ticker(x["simbolo"]))
+            if m: g[x["simbolo"]] = limpio({"f": hoy, **m})
+        except Exception as e: print("sin balance", x["simbolo"], type(e).__name__)
+        time.sleep(.3)
+    ruta.write_text(json.dumps(g))
+    return [{**x, **{k: g.get(x["simbolo"], {}).get(k) for k in EXTRA}} for x in filas]
+
+
+# ---------- datos ----------
+def datos_reales():
+    import requests, yfinance as yf
+    t = pd.read_csv(io.StringIO(requests.get(LISTA_EEUU, timeout=30).text))
+    emp = {s.replace(".", "-"): (n, "Estados Unidos", g) for s, n, g in zip(t["Symbol"], t["Security"], t["GICS Sector"])}
+    emp |= {s: (n, "Chile", None) for s, n in CHILE.items()}
+    todos = list(emp) + list(MERCADOS)
+    trozos = []
+    for i in range(0, len(todos), 100):
+        d = yf.download(todos[i:i+100], period="2y", auto_adjust=True, progress=False, threads=True)["Close"]
+        trozos.append(d); time.sleep(2)
+    precios = pd.concat(trozos, axis=1).sort_index()
+    filas = []
+    for s, (n, pais, sec) in emp.items():
+        info = {}
+        for intento in range(3):
+            try:
+                info = yf.Ticker(s).info or {}; break
+            except Exception as e:
+                print("reintento", s, type(e).__name__); time.sleep(5 * (intento + 1))
+        filas.append({"simbolo": s, "nombre": n, "pais": pais, **{c: info.get(c) for c in CAMPOS}, "sector": info.get("sector") or sec})
+        time.sleep(.25)
+    return pd.DataFrame(con_balances(filas, yf, AQUI / "balances.json")), precios
+
+
+def datos_ejemplo():
+    r = np.random.default_rng(7); fechas = pd.bdate_range(end=dt.date.today(), periods=504)
+    a = ["Andes", "Boreal", "Cumbre", "Delta", "Estero", "Faro", "Glaciar", "Horizonte", "Isla", "Jade", "Lago", "Marea"]
+    b = ["Salud", "Energía", "Digital", "Minera", "Bancaria"]
+    sec = {"Salud": "Healthcare", "Energía": "Energy", "Digital": "Technology", "Minera": "Basic Materials", "Bancaria": "Financial Services"}
+    filas, p = [], {}
+    for i, (x, y) in enumerate((x, y) for x in a for y in b):
+        s = f"EJ{i+1:02d}"; q = r.normal()
+        p[s] = 50 * np.exp(np.cumsum(r.normal(.0003 + .0004*q, .012 + .008*r.random(), 504)))
+        filas.append(dict(simbolo=s, nombre=f"{x} {y}", pais="Chile" if i % 4 == 0 else "Estados Unidos", sector=sec[y],
+          trailingPE=max(5, r.normal(20, 8)), forwardPE=max(5, r.normal(18, 7)), priceToBook=abs(r.normal(3, 2)) + .3,
+          returnOnEquity=.14 + .08*q, returnOnAssets=.07 + .03*q, operatingMargins=.16 + .07*q, profitMargins=.1 + .06*q,
+          debtToEquity=abs(r.normal(80, 60)), revenueGrowth=r.normal(.07, .1), earningsGrowth=r.normal(.1, .2),
+          enterpriseToEbitda=max(3, r.normal(13, 5)), freeCashflow=r.normal(5, 3)*1e9, operatingCashflow=6e9, marketCap=1e11,
+          currentPrice=p[s][-1], currency="USD", financialCurrency="USD", shortName=x,
+          fscore=float(np.clip(round(5.5 + 1.5*q + r.normal()), 0, 9)), bruta=max(.02, .3 + .12*q), activos=r.normal(.07, .1), papel=r.normal(-.03, .04), reparto=r.normal(3, 2)*1e9))
+    for m in MERCADOS: p[m] = 100 * np.exp(np.cumsum(r.normal(.0003, .01, 504)))
+    return pd.DataFrame(filas), pd.DataFrame(p, index=fechas)
+
+
+# ---------- puntajes ----------
+def pct(s, alto=True):
+    """Lugar de cada empresa frente a las demás: 0 = peor, 100 = mejor."""
+    return s.rank(pct=True, ascending=alto) * 100
+
+def prom(*c, minimo=2):
+    d = pd.concat(c, axis=1); return d.mean(axis=1).where(d.notna().sum(axis=1) >= minimo)
+
+def cambio(s, dias):
+    s = s.dropna(); return s.iloc[-1] / s.iloc[-1-dias] - 1 if len(s) > dias else np.nan
+
+def puntuar(f, precios):
+    f = f.copy()
+    for c in CAMPOS:
+        if c not in ("currency", "financialCurrency", "sector", "shortName"): f[c] = f[c].map(num)
+    for c in EXTRA: f[c] = f[c].map(num) if c in f else np.nan
+    f["sector"] = f["sector"].map(lambda x: SECTOR.get(x, "Otro"))
+    P = precios.ffill(limit=5)
+    col = lambda s: P[s].dropna() if s in P else pd.Series(dtype=float)
+    f["precio"] = [col(s).iloc[-1] if len(col(s)) else np.nan for s in f.simbolo]
+    f["r3m"] = [cambio(col(s), 63) for s in f.simbolo]
+    f["r12m"] = [cambio(col(s), 252) for s in f.simbolo]
+    f["r12_1"] = [col(s).iloc[-22] / col(s).iloc[-253] - 1 if len(col(s)) > 252 else np.nan for s in f.simbolo]
+    f["sobre200"] = [col(s).iloc[-1] / col(s).iloc[-200:].mean() - 1 if len(col(s)) >= 200 else np.nan for s in f.simbolo]
+    f["vol"] = [col(s).pct_change().iloc[-252:].std() * 252**.5 if len(col(s)) > 252 else np.nan for s in f.simbolo]
+    f["caida"] = [(col(s) / col(s).cummax() - 1).min() if len(col(s)) > 252 else np.nan for s in f.simbolo]
+    fin = f.sector.eq("Finanzas")
+    # Si la empresa informa en una moneda y cotiza en otra, las razones que las mezclan no son confiables
+    mezcla = f.financialCurrency.notna() & f.currency.notna() & (f.financialCurrency != f.currency)
+    pe = f.trailingPE.where((f.trailingPE > 0) & ~mezcla); pb = f.priceToBook.where((f.priceToBook > 0) & ~mezcla)
+    ev = f.enterpriseToEbitda.where((f.enterpriseToEbitda > 0) & ~fin & ~mezcla)
+    fcf = (f.freeCashflow / f.marketCap).where(~fin & ~mezcla)
+    crec = f.earningsGrowth.clip(-1, 1)          # evita que un rebote desde casi cero domine
+    peg = (pe / (crec * 100)).where(crec > .02)
+    roe = f.returnOnEquity.where(f.returnOnEquity.abs() < 1.5)  # patrimonio casi nulo distorsiona
+    deuda = f.debtToEquity.where(~fin)
+    f["valor"] = prom(pct(pe, False), pct(pb, False), pct(fcf), pct((f.reparto / f.marketCap).where(~mezcla)))
+    f["calidad"] = prom(pct(roe), pct(f.returnOnAssets), pct(f.operatingMargins), pct(deuda, False), pct(f.bruta.where(~fin)))
+    # Piotroski no se diseñó para bancos; crecer en activos demasiado rápido suele anticipar peores retornos
+    f["solidez"] = (pct(f.fscore) * .6 + pct(f.activos, False) * .2 + pct(f.papel, False) * .2).where(~fin)
+    f["crecimiento"] = prom(pct(f.revenueGrowth), pct(crec), pct(peg, False))
+    f["magica"] = prom(pct(ev, False), pct(f.returnOnAssets.where(~fin)))
+    f["tendencia"] = prom(pct(f.r12_1), pct(f.sobre200))
+    f["estabilidad"] = prom(pct(f.vol, False), pct(f.caida))
+    k = list(PESOS); w = pd.Series(PESOS); X = f[k]
+    f["cobertura"] = X.notna().mul(w).sum(axis=1)
+    f["puntaje"] = (X.mul(w).sum(axis=1) / f.cobertura).where(f.cobertura >= .6).round(1)  # .6 deja entrar a las que informan en otra moneda, con aviso
+    f["pe"], f["fcf"], f["roe"], f["deuda"], f["crec"] = pe, fcf, roe, deuda, f.earningsGrowth
+    f["mezcla"] = mezcla
+    return f.sort_values("puntaje", ascending=False, na_position="last").reset_index(drop=True)
+
+FRASE = {"valor": "Barata frente a sus ganancias y activos", "calidad": "Negocio muy rentable y con poca deuda",
+ "solidez": "Sus cuentas mejoran año a año",
+ "crecimiento": "Ventas y ganancias en aumento", "magica": "Buen negocio a precio razonable",
+ "tendencia": "El precio viene subiendo con fuerza", "estabilidad": "Menos altibajos que el resto"}
+def razones(r): return [FRASE[k] for k in sorted(PESOS, key=lambda k: -(r[k] if pd.notna(r[k]) else -1)) if pd.notna(r[k]) and r[k] >= 65][:3]
+def riesgos(r):
+    o = []
+    if r.pe > 35: o.append(f"Cara: se paga {r.pe:.0f} veces lo que gana al año")
+    if r.deuda > 150: o.append("Deuda alta")
+    if r.fscore <= 3 and r.sector != "Finanzas": o.append(f"Cuentas débiles: {r.fscore:.0f} de 9 en la prueba de Piotroski")
+    if r.papel > .05 and r.sector != "Finanzas": o.append("Parte de sus ganancias no llegó en efectivo")
+    if r.crec < -.05: o.append(f"Sus ganancias cayeron {abs(r.crec)*100:.0f}%")
+    if r.sobre200 < -.05: o.append("El precio está en tendencia de baja")
+    if r.r12m > .8: o.append(f"Ya subió {r.r12m*100:.0f}% en un año: puede corregir")
+    if r.vol > .4: o.append("Precio muy inestable")
+    if r.caida < -.35: o.append(f"Llegó a caer {abs(r.caida)*100:.0f}% en los últimos dos años")
+    if r.mezcla: o.append("Informa en otra moneda: faltan medidas de precio")
+    return o[:4] or ["Sin alertas en los datos, pero igual puede caer con el mercado"]
+
+
+# ---------- noticias en español ----------
+def noticias(nombre):
+    import requests
+    q = urllib.parse.quote(f'"{nombre}" acciones when:7d')
+    try:
+        x = ET.fromstring(requests.get(f"https://news.google.com/rss/search?q={q}&hl=es-419&gl=CL&ceid=CL:es-419", timeout=20).content)
+        return [{"t": i.findtext("title"), "u": i.findtext("link")} for i in x.iter("item")][:3]
+    except Exception as e:
+        print("sin noticias", nombre, type(e).__name__); return []
+
+
+# ---------- cartera ficticia ----------
+def cartera(top, precios, ruta, hoy):
+    """10 empresas en partes iguales, máximo 3 por sector, solo EE. UU. (una sola moneda). Cambia una vez al mes."""
+    P = precios.ffill(); px = lambda s: float(P[s].dropna().iloc[-1]) if s in P and P[s].notna().any() else None
+    c = json.loads(ruta.read_text()) if ruta.exists() else {"inicio": hoy, "efectivo": INICIAL, "pos": {}, "mes": "", "hist": [], "indice": INICIAL * (1-COMISION) / px("SPY")}
+    val = lambda: c["efectivo"] + sum(q * (px(s) or c["ult"].get(s, 0)) for s, q in c["pos"].items())
+    c.setdefault("ult", {})
+    if c["mes"] != hoy[:7]:
+        elegidas, cuenta = [], {}
+        for r in top[top.pais.eq("Estados Unidos") & top.puntaje.notna()].itertuples():
+            if cuenta.get(r.sector, 0) < 3 and px(r.simbolo): elegidas.append(r.simbolo); cuenta[r.sector] = cuenta.get(r.sector, 0) + 1
+            if len(elegidas) == N: break
+        if len(elegidas) == N:
+            total = val(); viejo = {s: q * (px(s) or c["ult"].get(s, 0)) for s, q in c["pos"].items()}
+            movido = sum(abs(total/N * (s in elegidas) - viejo.get(s, 0)) for s in set(elegidas) | set(viejo))
+            neto = total - movido * COMISION
+            c["pos"] = {s: neto / N / px(s) for s in elegidas}; c["efectivo"] = 0.0; c["mes"] = hoy[:7]
+    c["ult"] = {s: px(s) or c["ult"].get(s, 0) for s in c["pos"]}
+    h = {"f": hoy, "v": round(val(), 2), "i": round(c["indice"] * px("SPY"), 2)}
+    c["hist"] = [x for x in c["hist"] if x["f"] != hoy] + [h]
+    ruta.write_text(json.dumps(c, ensure_ascii=False)); return c
+
+
+def limpio(o):
+    if isinstance(o, dict): return {k: limpio(v) for k, v in o.items()}
+    if isinstance(o, list): return [limpio(v) for v in o]
+    if isinstance(o, (float, np.floating)): return round(float(o), 4) if np.isfinite(o) else None
+    if isinstance(o, np.integer): return int(o)
+    if isinstance(o, np.bool_): return bool(o)
+    return o
+
+def main():
+    ej = "--ejemplo" in sys.argv
+    f, precios = datos_ejemplo() if ej else datos_reales()
+    con = sum(s in precios and precios[s].notna().any() for s in f.simbolo)
+    t = puntuar(f, precios); ok = int(t.puntaje.notna().sum())
+    print(f"{len(t)} empresas, {con} con precio, {ok} con puntaje")
+    if ok < len(t) * .5 or "SPY" not in precios or precios["SPY"].dropna().empty:
+        sys.exit("Llegaron muy pocos datos: no se publica nada y queda el análisis anterior.")
+    hoy = str(precios["SPY"].dropna().index[-1].date())
+    c = cartera(t, precios, AQUI / ("cartera_ejemplo.json" if ej else "cartera.json"), hoy)
+    emp = [{"s": r.simbolo, "n": r.nombre, "p": r.pais, "sec": r.sector, "x": r.puntaje, "k": [r[k] for k in PESOS],
+      "pr": r.precio, "m": r.currency, "pe": r.pe, "roe": r.roe, "cr": r.crec, "fs": r.fscore if r.sector != "Finanzas" else None, "a": r.r12m, "t": r.r3m, "ok": razones(r), "ojo": riesgos(r)}
+      for _, r in t[t.puntaje.notna()].iterrows()]
+    if not ej:
+        vistas = [e for e in emp if e["p"] == "Estados Unidos"][:20] + [e for e in emp if e["p"] == "Chile"][:10]
+        for e in vistas: e["nt"] = noticias(e["n"]); time.sleep(1)
+    P = precios.ffill()
+    mer = [{"n": n, "a": cambio(P[s], 252), "t": cambio(P[s], 63), "c": P[s].dropna().iloc[-1] / P[s].dropna().iloc[-252:].max() - 1}
+           for s, n in MERCADOS.items() if s in P and P[s].notna().sum() > 252]
+    # Termómetro de Faber: índice frente a su promedio de 10 cierres mensuales
+    mes = P["SPY"].dropna().resample("ME").last(); ter = mes.iloc[-1] / mes.iloc[-10:].mean() - 1 if len(mes) >= 10 else None
+    d = limpio({"ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
+      "car": {"inicio": c["inicio"], "hist": c["hist"], "pos": list(c["pos"])}})
+    js = json.dumps(d, ensure_ascii=False, allow_nan=False)
+    sal = AQUI / ("ejemplo.html" if ej else "index.html")
+    sal.write_text((AQUI / "plantilla.html").read_text().replace("/*DATOS*/null", js.replace("<", "\\u003c")))
+    if not ej: (AQUI / "datos.json").write_text(js)
+
+if __name__ == "__main__": main()
