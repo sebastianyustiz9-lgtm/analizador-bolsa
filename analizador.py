@@ -326,16 +326,25 @@ def registrar(emp, precios, ruta, hoy):
     for x in g["todas"]: ult[x["s"]] = x["f"]
     for e in emp:
         # Una empresa que parpadea entre verde y amarillo no cuenta dos veces en 90 días
-        nueva = e["s"] not in ult or (e["s"] not in g["act"] and (dt.date.fromisoformat(hoy) - dt.date.fromisoformat(ult[e["s"]])).days > 90)
+        abierta = any(x["s"] == e["s"] and not x.get("sal") for x in g["todas"])
+        nueva = e["s"] not in ult or (not abierta and e["s"] not in g["act"] and (dt.date.fromisoformat(hoy) - dt.date.fromisoformat(ult[e["s"]])).days > 90)
         if e["z"] == "v" and nueva and px(e["s"]) and px("SPY"):
             g["todas"].append({"s": e["s"], "n": e["n"], "f": hoy, "p": px(e["s"]), "i": px("SPY"), "pais": e["p"]})
-    g["act"] = verdes
+    g["act"] = verdes; hoy_emp = {e["s"]: e for e in emp}
     for x in g["todas"]:
         # Se relee el precio de la fecha de la señal: así las divisiones de acciones y los dividendos quedan bien contados
         d = pd.Timestamp(x["f"])
         for k, s in (("p", x["s"]), ("i", "SPY")):
             if s in P and P[s].first_valid_index() is not None and P[s].first_valid_index() <= d: x[k] = float(P[s].asof(d))
+        if x.get("sal"): continue                      # ya salió: su resultado queda congelado
         if px(x["s"]): x["r"], x["ri"] = px(x["s"]) / x["p"] - 1, px("SPY") / x["i"] - 1
+        e = hoy_emp.get(x["s"]); ser = precios[x["s"]].dropna() if x["s"] in precios else []
+        mot = []
+        if e and e["lu"] < .6: mot.append("su puntaje bajó del 40% mejor")
+        if len(ser) >= 200 and ser.iloc[-1] < ser.iloc[-200:].mean() * .97: mot.append("su precio cayó 3% bajo el promedio de 200 días")
+        if len(ser) and x.get("r") is not None and x["r"] <= -.2: mot.append("pierde 20% o más desde la señal")
+        x["mot"] = mot
+        if mot and x["f"] != hoy: x["sal"] = hoy
     ruta.write_text(json.dumps(limpio(g), ensure_ascii=False)); return g["todas"]
 
 
@@ -382,6 +391,16 @@ def cartera(top, precios, ruta, hoy):
 # ---------- fondos ----------
 FONDOS = {"IVV": "Copia el S&P 500", "VOO": "Copia el S&P 500", "SPY": "Copia el S&P 500", "QQQ": "100 grandes del Nasdaq, con mucho peso en tecnología",
  "VTI": "Toda la bolsa de Estados Unidos", "SCHD": "Empresas de Estados Unidos que pagan dividendos", "VXUS": "Todo el mundo menos Estados Unidos", "VT": "Todo el mundo"}
+def grupo_verde(emp, precios):
+    """Riesgo de comprar todas las verdes por igual. Solo mide riesgo: su ganancia pasada no sirve, porque se eligieron hoy."""
+    v = [e for e in emp if e["z"] == "v" and e["s"] in precios]
+    if len(v) < 5: return None
+    R = precios[[e["s"] for e in v]].ffill(limit=5).pct_change(fill_method=None).iloc[-500:]; q = (1 + R.mean(axis=1).fillna(0)).cumprod(); c = R.corr().values
+    sec = {}
+    for e in v: sec[e["sec"]] = sec.get(e["sec"], 0) + 1
+    return {"n": len(v), "ca": (q / q.cummax() - 1).min(), "peor": min(float((precios[e["s"]].iloc[-500:].dropna() / precios[e["s"]].iloc[-500:].dropna().cummax() - 1).min()) for e in v),
+      "co": float(c[np.triu_indices_from(c, 1)].mean()), "sec": sorted(sec.items(), key=lambda x: -x[1])}
+
 def fondos(precios=None):
     costo = {}
     if precios is None:
@@ -421,7 +440,7 @@ def main():
     # Termómetro de Faber: índice frente a su promedio de 10 cierres mensuales
     mes = precios["SPY"].dropna().resample("ME").last(); ter = mes.iloc[-1] / mes.iloc[-10:].mean() - 1 if len(mes) >= 10 else None
     emp = [{"s": r.simbolo, "n": r.nombre, "p": r.pais, "sec": r.sector, "x": r.puntaje, "k": [r[k] for k in PESOS],
-      "pr": r.precio, "m": r.currency, "pe": r.pe, "roe": r.roe, "cr": r.crec, "fs": r.fscore if r.sector != "Finanzas" else None, "a": r.r12m, "t": r.r3m, "ok": razones(r), "ojo": riesgos(r), **dict(zip(("z", "c"), semaforo(r, ter)))}
+      "pr": r.precio, "m": r.currency, "pe": r.pe, "roe": r.roe, "cr": r.crec, "fs": r.fscore if r.sector != "Finanzas" else None, "a": r.r12m, "t": r.r3m, "lu": r.lugar, "ok": razones(r), "ojo": riesgos(r), **dict(zip(("z", "c"), semaforo(r, ter)))}
       for _, r in t[t.puntaje.notna()].iterrows()]
     if not ej:
         vistas = [e for e in emp if e["p"] == "Estados Unidos"][:20] + [e for e in emp if e["p"] != "Estados Unidos"][:10]
@@ -437,7 +456,8 @@ def main():
     hi = json.loads((AQUI / "historia.json").read_text()) if (AQUI / "historia.json").exists() else {}
     try: fo = fondos(precios.rename(columns={"SPY": "IVV"}) if ej else None)
     except Exception as x: print("sin fondos", type(x).__name__, x); fo = []
-    d = limpio({"maes": MAESTROS, "fo": fo, "pru": hi.get("pru"), "bk": hi.get("bk") or json.loads((AQUI / "berkshire.json").read_text()), "sen": sen, "ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
+    rg = json.loads((AQUI / "reglas.json").read_text()) if (AQUI / "reglas.json").exists() else None
+    d = limpio({"rg": rg, "gv": grupo_verde(emp, precios), "maes": MAESTROS, "fo": fo, "pru": hi.get("pru"), "bk": hi.get("bk") or json.loads((AQUI / "berkshire.json").read_text()), "sen": sen, "ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
       "car": {"inicio": c["inicio"], "hist": c["hist"], "pos": list(c["pos"])}})
     js = json.dumps(d, ensure_ascii=False, allow_nan=False)
     sal = AQUI / ("ejemplo.html" if ej else "index.html")
