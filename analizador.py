@@ -220,14 +220,14 @@ def riesgos(r):
 
 
 # ---------- noticias en español ----------
-INGLES = re.compile(r"\b(the|of|to|and|for|how|why|what|which|with|is|are|stocks?|shares?|earnings|from|after|its|buy|by|on|at|vs)\b", re.I)
+ESPANOL = re.compile(r"[¿¡ñ]|\b(de|del|la|el|los|las|en|por|con|una|su|sus|para|tras|y|que|se)\b", re.I)
 def noticias(nombre):
     import requests
     q = urllib.parse.quote(f'"{nombre}" acciones when:7d')
     try:
         x = ET.fromstring(requests.get(f"https://news.google.com/rss/search?q={q}&hl=es-419&gl=CL&ceid=CL:es-419", timeout=20).content)
         todas = [{"t": i.findtext("title") or "", "u": i.findtext("link")} for i in x.iter("item")]
-        return [n for n in todas if not INGLES.search(n["t"])][:3]   # solo titulares en español
+        return [n for n in todas if ESPANOL.search(n["t"].rsplit(" - ", 1)[0])][:3]   # solo titulares en español
     except Exception as e:
         print("sin noticias", nombre, type(e).__name__); return []
 
