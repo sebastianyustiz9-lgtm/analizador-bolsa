@@ -1,0 +1,96 @@
+"""Futuros: tendencia de 19 mercados con tres reglas públicas, posición de los grandes especuladores (CFTC) y prueba histórica.
+Las reglas se miden sobre fondos que siguen a cada futuro, porque su precio ya incluye el costo de cambiar de contrato.
+La serie continua de un futuro no lo incluye y mostraría ganancias que nadie obtuvo. Crea futuros.json."""
+import json, sys, time, datetime as dt
+from pathlib import Path
+import numpy as np, pandas as pd
+from analizador import limpio
+AQUI = Path(__file__).parent
+# clave: nombre, grupo, futuro, fondo que lo sigue, código CFTC, contrato chico, dólares por punto de precio
+M = {"SP": ("S&P 500", "Bolsa", "ES=F", "SPY", "13874A", "NES", .5), "NQ": ("Nasdaq 100", "Bolsa", "NQ=F", "QQQ", "209742", "NNQ", .2),
+ "RU": ("Russell 2000", "Bolsa", "RTY=F", "IWM", "239742", "N2K", .5), "DJ": ("Dow Jones", "Bolsa", "YM=F", "DIA", "124603", "NDOW", .05),
+ "OR": ("Oro", "Metales", "GC=F", "GLD", "088691", "1OZ", 1), "PL": ("Plata", "Metales", "SI=F", "SLV", "084691", "SIL", 1000), "CO": ("Cobre", "Metales", "HG=F", "CPER", "085692", "MHG", 2500),
+ "PE": ("Petróleo", "Energía", "CL=F", "USO", "067651", "MCL", 100), "GN": ("Gas natural", "Energía", "NG=F", "UNG", "023651", "MNG", 1000),
+ "MA": ("Maíz", "Granos", "ZC=F", "CORN", "002602", "MZC", 5), "SO": ("Soya", "Granos", "ZS=F", "SOYB", "005602", "MZS", 5), "TR": ("Trigo", "Granos", "ZW=F", "WEAT", "001602", "MZW", 5),
+ "EU": ("Euro", "Monedas", "6E=F", "FXE", "099741", "M6E", 12500), "YE": ("Yen", "Monedas", "6J=F", "FXY", "097741", "MJY", 1250000),
+ "LI": ("Libra", "Monedas", "6B=F", "FXB", "096742", "M6B", 6250), "AU": ("Dólar australiano", "Monedas", "6A=F", "FXA", "232741", "M6A", 10000),
+ "B1": ("Bono de EE. UU. a 10 años", "Bonos", "ZN=F", "IEF", "043602", "ZN", 1000), "B3": ("Bono de EE. UU. a 30 años", "Bonos", "ZB=F", "TLT", "020601", "ZB", 1000),
+ "BT": ("Bitcoin", "Cripto", "BTC=F", "BTC-USD", "133741", "MBT", .1)}
+
+def tortuga(h, l, c, ent=55, sal=20):
+    """Sistema 2 de las Tortugas: entra al romper 55 días, sale al romper 20 en contra o a 2N de la entrada. Una sola unidad, al cierre."""
+    pc = np.r_[c[0], c[:-1]]; tr = np.maximum(h - l, np.maximum(abs(h - pc), abs(l - pc))); N = pd.Series(tr).ewm(alpha=1/20, min_periods=20).mean().values
+    H, L = pd.Series(h), pd.Series(l); a, b = H.rolling(ent).max().shift(1).values, L.rolling(ent).min().shift(1).values; x, y = L.rolling(sal).min().shift(1).values, H.rolling(sal).max().shift(1).values
+    p, e, n, o = 0, 0., 0., np.zeros(len(c))
+    for i in range(len(c)):
+        if p == 1 and (c[i] < x[i] or c[i] < e - 2*n): p = 0
+        elif p == -1 and (c[i] > y[i] or c[i] > e + 2*n): p = 0
+        if p == 0:
+            if c[i] > a[i]: p, e, n = 1, c[i], N[i]
+            elif c[i] < b[i]: p, e, n = -1, c[i], N[i]
+        o[i] = p
+    return o, N
+
+def reglas(d):
+    c = d.Close; o, N = tortuga(d.High.values, d.Low.values, c.values)
+    s = pd.DataFrame({"doce": np.sign(c / c.shift(252) - 1), "tortuga": o, "medias": np.sign(c.rolling(50).mean() - c.rolling(200).mean())}, index=d.index)
+    s[c.shift(252).isna()] = np.nan; return s, pd.Series(N, d.index)
+
+def est(r):
+    c = (1 + r).cumprod(); a = r.groupby(r.index.year).apply(lambda x: (1 + x).prod() - 1); a = a[r.groupby(r.index.year).size() > 200]
+    return {"an": c.iloc[-1] ** (252 / len(r)) - 1, "ca": (c / c.cummax() - 1).min(), "vol": r.std() * 252 ** .5, "peor": a.min(), "peory": int(a.idxmin()), "neg": int((a < 0).sum()), "n": len(a), "y": {int(k): round(float(v), 4) for k, v in a.items()}}
+
+def prueba(P, S, rf, costo=.0005):
+    """Cada mercado con el mismo riesgo (40% de vaivén anual, como en Moskowitz y otros), ajuste semanal, posición desde el día siguiente."""
+    idx = P["SP"].index; R = pd.DataFrame({k: P[k].Close.pct_change() for k in P}).reindex(idx); rf = rf.reindex(idx).ffill().fillna(0) / 100 / 252
+    vol = R.ewm(span=60, min_periods=60).std() * 252 ** .5; sem = pd.Series(idx, idx).groupby([idx.isocalendar().year.values, idx.isocalendar().week.values]).transform("last") == pd.Series(idx, idx)
+    def corre(sig, largo=False):
+        sig = sig.reindex(idx); v = sig.notna() & vol.notna(); n = v.sum(axis=1).clip(lower=1)
+        w = ((sig > .99).astype(float) if largo else sig.fillna(0) * (.4 / vol)).where(v, 0).div(n, axis=0); w = w[sem].reindex(idx).ffill().shift(1).fillna(0)
+        t = w.diff().abs().sum(axis=1); ex = R.fillna(0).sub(rf, axis=0); return (w * ex).sum(axis=1) + rf - t * costo, v.sum(axis=1), w
+    T = {k: pd.DataFrame({m: S[m][k] for m in P}) for k in ("doce", "tortuga", "medias")}; j = sum(T.values()) / 3; res = {}; ini = None
+    for k, s in {**T, "junta": j}.items():
+        r, n, w = corre(s); ini = ini or n[n >= 10].index[0]; res[k] = r[ini:]
+        if k == "junta": pal = w[ini:].abs().sum(axis=1).mean()
+    res["sindeuda"] = corre(j, True)[0][ini:]; sp = R.SP.fillna(0)[ini:]; res["sp"] = sp; o = {k: est(r) for k, r in res.items()}; q = res["junta"]; m = q.index[len(q)//2]
+    return {"desde": str(ini.date()), "r": o, "cor": float(q.resample("ME").sum().corr(sp.resample("ME").sum())), "pal": float(pal), "mit": [est(q[:m])["an"], est(q[m:])["an"]], "mk": len(P)}
+
+def cftc():
+    import requests
+    o = {}; desde = (dt.date.today() - dt.timedelta(days=1130)).isoformat()
+    for k, x in M.items():
+        try:
+            q = requests.get("https://publicreporting.cftc.gov/resource/6dca-aqww.json", timeout=40, params={"$where": f"cftc_contract_market_code='{x[4]}' and report_date_as_yyyy_mm_dd > '{desde}'", "$order": "report_date_as_yyyy_mm_dd", "$limit": 400})
+            f = q.json(); n = [(float(z["noncomm_positions_long_all"]) - float(z["noncomm_positions_short_all"])) / float(z["open_interest_all"]) for z in f]
+            print("cftc", k, x[0], "|", f[-1]["market_and_exchange_names"], f[-1]["report_date_as_yyyy_mm_dd"][:10], len(f), round(n[-1], 3))
+            if len(n) > 100: o[k] = {"net": n[-1], "pct": float((np.array(n) <= n[-1]).mean()), "f": f[-1]["report_date_as_yyyy_mm_dd"][:10]}
+        except Exception as e: print("cftc falla", k, type(e).__name__, str(e)[:80])
+        time.sleep(.4)
+    return o
+
+def main():
+    import yfinance as yf
+    from zoneinfo import ZoneInfo
+    hoy = dt.datetime.now(ZoneInfo("America/New_York")); D = {}
+    for k, x in M.items():
+        for t, aj in ((x[3], True), (x[2], False)):
+            for _ in range(3):
+                d = yf.download(t, start="2004-01-01", auto_adjust=aj, progress=False, multi_level_index=False)
+                if len(d): break
+                time.sleep(5)
+            d = d[["High", "Low", "Close"]].dropna(); d = d[d.Close > 0]
+            if len(d) and d.index[-1].date() == hoy.date() and hoy.hour < 17: d = d.iloc[:-1]
+            D[t] = d
+    S, F, O = {}, {}, []; C = cftc()
+    for k, x in M.items():
+        d, f = D[x[3]], D[x[2]]
+        if len(d) < 300 or len(f) < 30: print("sin datos", k, len(d), len(f)); continue
+        F[k] = d; S[k], N = reglas(d); s = S[k].iloc[-1]; c = d.Close; pf = float(f.Close.iloc[-1]); val = pf * x[6]; v = int(s.sum()); nota = None
+        O.append({"k": k, "n": x[0], "g": x[1], "p": pf, "fd": x[3], "ct": x[5], "val": val, "dia": float(N.iloc[-1] / c.iloc[-1]) * val, "peor": float(c.pct_change().iloc[-504:].min()) * val, "sube": float(c.pct_change().iloc[-504:].max()) * val,
+          "a": float(c.iloc[-1] / c.iloc[-253] - 1), "s": [int(s.doce), int(s.tortuga), int(s.medias)], "z": "v" if v == 3 else "r" if v == -3 else "a", "cf": C.get(k), "f": str(d.index[-1].date()), "h": [round(float(z), 4) for z in c.iloc[-252::5]]})
+        print(k, x[0], "precio", round(pf, 4), "contrato", round(val), "día", round(O[-1]["dia"], 1), "12m", round(O[-1]["a"], 3), O[-1]["s"], O[-1]["f"])
+    rf = yf.download("^IRX", start="2004-01-01", auto_adjust=False, progress=False, multi_level_index=False)["Close"]
+    P = {k: v for k, v in F.items() if k != "BT"}; pr = prueba(P, S, rf); print(json.dumps(limpio({k: v for k, v in pr.items() if k != "r"}))); [print(k, {a: b for a, b in v.items()}) for k, v in pr["r"].items()]
+    if len(O) < 15: sys.exit("Pocos mercados")
+    (AQUI / "futuros.json").write_text(json.dumps(limpio({"f": max(x["f"] for x in O if x["k"] != "BT"), "m": O, "pr": pr}), ensure_ascii=False))
+if __name__ == "__main__": main()
