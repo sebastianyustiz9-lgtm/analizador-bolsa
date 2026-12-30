@@ -433,6 +433,22 @@ def mas(r, precios):
     return {"b": BOLSAS.get(r.get("exchange")), "hi": linea(precios[r.simbolo]), "mc": r.marketCap, "dv": div, "mg": r.profitMargins, "de": r.debtToEquity if r.sector != "Finanzas" else None, "rg": r.revenueGrowth,
       "an": [[int(x[0]), x[1]] for x in an[-4:]], "fm": r.financialCurrency if isinstance(r.financialCurrency, str) else None, "ve": d.get("ven")}
 
+# Nombres abreviados en los informes de la SEC que no calzan solos con su símbolo
+ABREV = {"Bank Of Amer": "BAC", "Occidental Pete": "OXY", "Seagate": "STX", "Taiwan Semiconductor": "TSM", "Elevance": "ELV", "Union Pac": "UNP", "Ge Aerospace": "GE", "Canadian Natl": "CNI", "Martin Marietta": "MLM",
+ "Vulcan": "VMC", "Mastercard": "MA", "Veeva": "VEEV", "Texas Instrs": "TXN", "Crh ": "CRH", "Capital One": "COF", "Live Nation": "LYV", "Kkr": "KKR", "Oreilly": "ORLY"}
+def carteras(gr, emp):
+    """Lo que declararon los grandes: sus 10 mayores posiciones, y en cada empresa quién la tiene entre las 25 mayores."""
+    hay = {e["s"]: e for e in emp}; o = []
+    for e in emp: e["ti"] = []
+    for i, g in enumerate(gr or []):
+        l = []
+        for n, v, t in g["top"]:
+            t = next((x for k, x in ABREV.items() if n.startswith(k)), t); t = {"GOOG": "GOOGL", "FOX": "FOXA", "NWS": "NWSA"}.get(t, t)
+            if t in hay: hay[t]["ti"].append([i, v])
+            l.append([hay[t]["n"] if t in hay else n, v, t if t in hay else None])
+        o.append({"q": g["q"], "f": g["f"], "n": g["n"], "top": l[:10]})
+    return o
+
 def limpio(o):
     if isinstance(o, dict): return {k: limpio(v) for k, v in o.items()}
     if isinstance(o, list): return [limpio(v) for v in o]
@@ -473,7 +489,7 @@ def main():
     rg = json.loads((AQUI / "reglas.json").read_text()) if (AQUI / "reglas.json").exists() else None
     # Cierres del S&P 500 (con dividendos) para comparar las compras propias de cada visitante
     ivv = precios["SPY"].dropna().iloc[-500:]; ivv = [[str(i.date()), round(float(v), 2)] for i, v in ivv.items()]
-    d = limpio({"ivv": ivv, "rg": rg, "gv": grupo_verde(emp, precios), "maes": MAESTROS, "fo": fo, "pru": hi.get("pru") if HISTORIA_REVISADA else None, "bk": hi.get("bk") or json.loads((AQUI / "berkshire.json").read_text()), "sen": sen, "ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
+    d = limpio({"gr": carteras(hi.get("gr"), emp), "ivv": ivv, "rg": rg, "gv": grupo_verde(emp, precios), "maes": MAESTROS, "fo": fo, "pru": hi.get("pru") if HISTORIA_REVISADA else None, "bk": hi.get("bk") or json.loads((AQUI / "berkshire.json").read_text()), "sen": sen, "ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
       "car": {"inicio": c["inicio"], "hist": c["hist"], "pos": list(c["pos"])}})
     js = json.dumps(d, ensure_ascii=False, allow_nan=False)
     sal = AQUI / ("ejemplo.html" if ej else "index.html")
