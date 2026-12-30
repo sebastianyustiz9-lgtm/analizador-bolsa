@@ -79,7 +79,7 @@ def main():
                 if len(d): break
                 time.sleep(5)
             d = d[["High", "Low", "Close"]].dropna(); d = d[d.Close > 0]
-            if len(d) and d.index[-1].date() == hoy.date() and hoy.hour < 17: d = d.iloc[:-1]
+            if len(d) and d.index[-1].date() == hoy.date() and hoy.hour * 60 + hoy.minute < 975: d = d.iloc[:-1]
             D[t] = d
     S, F, O = {}, {}, []; C = cftc()
     for k, x in M.items():
