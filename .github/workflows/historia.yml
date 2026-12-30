@@ -1,8 +1,7 @@
 name: Examen Buffett y prueba histórica
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "23 14 * * 6"   # sábados
+  # Sin horario hasta revisar la primera corrida. Luego: schedule / cron "23 14 * * 6"
 permissions:
   contents: write
 concurrency: analizar

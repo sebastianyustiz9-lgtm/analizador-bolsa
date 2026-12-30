@@ -37,6 +37,7 @@ CAMPOS = ["trailingPE", "forwardPE", "priceToBook", "returnOnEquity", "returnOnA
  "debtToEquity", "revenueGrowth", "earningsGrowth", "enterpriseToEbitda", "freeCashflow", "operatingCashflow", "marketCap",
  "currentPrice", "currency", "financialCurrency", "sector", "shortName"]
 EXTRA = ["fscore", "bruta", "activos", "papel", "reparto", "normal", "ult", "anual", "det"]   # salen de los balances anuales
+HISTORIA_REVISADA = False   # la prueba histórica no se muestra hasta comprobar sus números
 VERSION = 5   # si cambia lo que se saca de los balances, se bajan todos de nuevo
 REPETIDAS = {"GOOG", "FOX", "NWS"}   # segunda clase de acción de la misma empresa
 COMISION, INICIAL, N = .001, 10000.0, 10
@@ -457,7 +458,7 @@ def main():
     try: fo = fondos(precios.rename(columns={"SPY": "IVV"}) if ej else None)
     except Exception as x: print("sin fondos", type(x).__name__, x); fo = []
     rg = json.loads((AQUI / "reglas.json").read_text()) if (AQUI / "reglas.json").exists() else None
-    d = limpio({"rg": rg, "gv": grupo_verde(emp, precios), "maes": MAESTROS, "fo": fo, "pru": hi.get("pru"), "bk": hi.get("bk") or json.loads((AQUI / "berkshire.json").read_text()), "sen": sen, "ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
+    d = limpio({"rg": rg, "gv": grupo_verde(emp, precios), "maes": MAESTROS, "fo": fo, "pru": hi.get("pru") if HISTORIA_REVISADA else None, "bk": hi.get("bk") or json.loads((AQUI / "berkshire.json").read_text()), "sen": sen, "ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
       "car": {"inicio": c["inicio"], "hist": c["hist"], "pos": list(c["pos"])}})
     js = json.dumps(d, ensure_ascii=False, allow_nan=False)
     sal = AQUI / ("ejemplo.html" if ej else "index.html")
