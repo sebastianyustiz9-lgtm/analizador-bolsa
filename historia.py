@@ -146,7 +146,10 @@ def main():
                 q = requests.get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{int(c):010d}.json", headers=UA, timeout=60)
                 if q.status_code == 404: break
                 q.raise_for_status(); tablas[s] = leer(q.json()); break
-            except Exception as e: print("reintento", s, type(e).__name__); time.sleep(3 * (k + 1))
+            except Exception as e:
+                print("reintento", s, type(e).__name__, str(e)[:120]); time.sleep(3 * (k + 1))
+        if len(tablas) == 0 and s == t.s.iloc[4]: sys.exit("La SEC no responde a este robot: se detiene.")
+        if len(tablas) % 100 == 0: print("van", len(tablas), time.strftime("%H:%M:%S"))
         time.sleep(.15)
     print("con balances oficiales:", len(tablas))
     cie, aju, cor = {}, {}, {}
