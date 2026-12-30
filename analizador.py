@@ -194,6 +194,7 @@ def puntuar(f, precios):
     k = list(PESOS); w = pd.Series(PESOS); X = f[k]
     f["cobertura"] = X.notna().mul(w).sum(axis=1)
     f["puntaje"] = (X.mul(w).sum(axis=1) / f.cobertura).where(f.cobertura >= .6).round(1)  # .6 deja entrar a las que informan en otra moneda, con aviso
+    f["lugar"] = f.puntaje.rank(pct=True)
     f["pe"], f["fcf"], f["roe"], f["deuda"], f["crec"] = pe, fcf, roe, deuda, f.earningsGrowth
     f["mezcla"] = mezcla
     return f.sort_values("puntaje", ascending=False, na_position="last").reset_index(drop=True)
@@ -219,6 +220,41 @@ def riesgos(r):
     return o[:4] or ["Sin alertas en los datos, pero igual puede caer con el mercado"]
 
 
+# ---------- semáforo ----------
+def semaforo(r, ter):
+    """Reglas fijas, sin predicción. Verde: cumple las 7. Amarillo: buena empresa a la que le falta algo. Rojo: no está entre las mejores."""
+    pico = r.normal > 0 and r.pe > 0 and r.marketCap / r.pe > 2 * r.normal and not r.mezcla
+    c = [("Está en el 20% con mejor puntaje", r.lugar >= .8),
+      ("No está cara: precio con 50 puntos o más", r.valor >= 50),
+      ("Sus cuentas son sólidas", r.solidez >= 50 or (r.sector == "Finanzas" and r.calidad >= 50)),
+      ("Sus ganancias no parecen un pico pasajero", not pico),
+      ("Va en alza: sobre su promedio de 200 días", r.sobre200 > 0),
+      ("No se disparó: hasta 15% sobre ese promedio y menos de 60% en un año", r.sobre200 <= .15 and r.r12m < .6),
+      ("El mercado general está en alza", ter is not None and ter > 0)]
+    c = [[t, bool(v)] for t, v in c]
+    return ("v" if all(v for _, v in c) else "a" if r.lugar >= .8 else "r"), c
+
+def registrar(emp, precios, ruta, hoy):
+    """Anota cada señal verde nueva y mide cómo le va frente al S&P 500."""
+    g = json.loads(ruta.read_text()) if ruta.exists() else {"act": [], "todas": []}
+    P = precios.ffill(limit=5); px = lambda s: float(P[s].iloc[-1]) if s in P and pd.notna(P[s].iloc[-1]) else None
+    verdes = [e["s"] for e in emp if e["z"] == "v"]; ult = {}
+    for x in g["todas"]: ult[x["s"]] = x["f"]
+    for e in emp:
+        # Una empresa que parpadea entre verde y amarillo no cuenta dos veces en 90 días
+        nueva = e["s"] not in ult or (e["s"] not in g["act"] and (dt.date.fromisoformat(hoy) - dt.date.fromisoformat(ult[e["s"]])).days > 90)
+        if e["z"] == "v" and nueva and px(e["s"]) and px("SPY"):
+            g["todas"].append({"s": e["s"], "n": e["n"], "f": hoy, "p": px(e["s"]), "i": px("SPY"), "pais": e["p"]})
+    g["act"] = verdes
+    for x in g["todas"]:
+        # Se relee el precio de la fecha de la señal: así las divisiones de acciones y los dividendos quedan bien contados
+        d = pd.Timestamp(x["f"])
+        for k, s in (("p", x["s"]), ("i", "SPY")):
+            if s in P and P[s].first_valid_index() is not None and P[s].first_valid_index() <= d: x[k] = float(P[s].asof(d))
+        if px(x["s"]): x["r"], x["ri"] = px(x["s"]) / x["p"] - 1, px("SPY") / x["i"] - 1
+    ruta.write_text(json.dumps(limpio(g), ensure_ascii=False)); return g["todas"]
+
+
 # ---------- noticias en español ----------
 ESPANOL = re.compile(r"[¿¡ñ]|\b(de|del|la|el|los|las|en|por|con|una|su|sus|para|tras|y|que|se)\b", re.I)
 def noticias(nombre):
@@ -237,8 +273,11 @@ def cartera(top, precios, ruta, hoy):
     """10 empresas en partes iguales, máximo 3 por sector, solo EE. UU. (una sola moneda). Cambia una vez al mes."""
     P = precios.ffill(); px = lambda s: float(P[s].dropna().iloc[-1]) if s in P and P[s].notna().any() else None
     c = json.loads(ruta.read_text()) if ruta.exists() else {"inicio": hoy, "efectivo": INICIAL, "pos": {}, "mes": "", "hist": [], "indice": INICIAL * (1-COMISION) / px("SPY")}
-    val = lambda: c["efectivo"] + sum(q * (px(s) or c["ult"].get(s, 0)) for s, q in c["pos"].items())
     c.setdefault("ult", {})
+    if c["hist"]:   # corrige cantidades por divisiones de acciones y dividendos desde la última vez
+        d = pd.Timestamp(c["hist"][-1]["f"]); aj = lambda s, v: v / float(P[s].asof(d)) if v and s in P and pd.notna(P[s].asof(d)) else 1
+        c["pos"] = {s: q * aj(s, c["ult"].get(s)) for s, q in c["pos"].items()}; c["indice"] *= aj("SPY", c.get("spy"))
+    val = lambda: c["efectivo"] + sum(q * (px(s) or c["ult"].get(s, 0)) for s, q in c["pos"].items())
     if c["mes"] != hoy[:7]:
         elegidas, cuenta = [], {}
         for r in top[top.pais.eq("Estados Unidos") & top.puntaje.notna()].itertuples():
@@ -250,6 +289,7 @@ def cartera(top, precios, ruta, hoy):
             neto = total - movido * COMISION
             c["pos"] = {s: neto / N / px(s) for s in elegidas}; c["efectivo"] = 0.0; c["mes"] = hoy[:7]
     c["ult"] = {s: px(s) or c["ult"].get(s, 0) for s in c["pos"]}
+    c["spy"] = px("SPY")
     h = {"f": hoy, "v": round(val(), 2), "i": round(c["indice"] * px("SPY"), 2)}
     c["hist"] = [x for x in c["hist"] if x["f"] != hoy] + [h]
     ruta.write_text(json.dumps(c, ensure_ascii=False)); return c
@@ -273,8 +313,10 @@ def main():
         sys.exit("Llegaron muy pocos datos: no se publica nada y queda el análisis anterior.")
     hoy = str(precios["SPY"].dropna().index[-1].date())
     c = cartera(t, precios, AQUI / ("cartera_ejemplo.json" if ej else "cartera.json"), hoy)
+    # Termómetro de Faber: índice frente a su promedio de 10 cierres mensuales
+    mes = precios["SPY"].dropna().resample("ME").last(); ter = mes.iloc[-1] / mes.iloc[-10:].mean() - 1 if len(mes) >= 10 else None
     emp = [{"s": r.simbolo, "n": r.nombre, "p": r.pais, "sec": r.sector, "x": r.puntaje, "k": [r[k] for k in PESOS],
-      "pr": r.precio, "m": r.currency, "pe": r.pe, "roe": r.roe, "cr": r.crec, "fs": r.fscore if r.sector != "Finanzas" else None, "a": r.r12m, "t": r.r3m, "ok": razones(r), "ojo": riesgos(r)}
+      "pr": r.precio, "m": r.currency, "pe": r.pe, "roe": r.roe, "cr": r.crec, "fs": r.fscore if r.sector != "Finanzas" else None, "a": r.r12m, "t": r.r3m, "ok": razones(r), "ojo": riesgos(r), **dict(zip(("z", "c"), semaforo(r, ter)))}
       for _, r in t[t.puntaje.notna()].iterrows()]
     if not ej:
         vistas = [e for e in emp if e["p"] == "Estados Unidos"][:20] + [e for e in emp if e["p"] == "Chile"][:10]
@@ -282,9 +324,8 @@ def main():
     P = precios.ffill()
     mer = [{"n": n, "a": cambio(P[s], 12), "t": cambio(P[s], 3), "c": P[s].dropna().iloc[-1] / P[s].dropna().iloc[-252:].max() - 1}
            for s, n in MERCADOS.items() if s in P and P[s].notna().sum() > 252]
-    # Termómetro de Faber: índice frente a su promedio de 10 cierres mensuales
-    mes = P["SPY"].dropna().resample("ME").last(); ter = mes.iloc[-1] / mes.iloc[-10:].mean() - 1 if len(mes) >= 10 else None
-    d = limpio({"ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
+    sen = registrar(emp, precios, AQUI / ("senales_ejemplo.json" if ej else "senales.json"), hoy)
+    d = limpio({"sen": sen, "ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
       "car": {"inicio": c["inicio"], "hist": c["hist"], "pos": list(c["pos"])}})
     js = json.dumps(d, ensure_ascii=False, allow_nan=False)
     sal = AQUI / ("ejemplo.html" if ej else "index.html")
