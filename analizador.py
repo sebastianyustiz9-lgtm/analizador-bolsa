@@ -436,6 +436,13 @@ def mas(r, precios):
 # Nombres abreviados en los informes de la SEC que no calzan solos con su símbolo
 ABREV = {"Bank Of Amer": "BAC", "Occidental Pete": "OXY", "Seagate": "STX", "Taiwan Semiconductor": "TSM", "Elevance": "ELV", "Union Pac": "UNP", "Ge Aerospace": "GE", "Canadian Natl": "CNI", "Martin Marietta": "MLM",
  "Vulcan": "VMC", "Mastercard": "MA", "Veeva": "VEEV", "Texas Instrs": "TXN", "Crh ": "CRH", "Capital One": "COF", "Live Nation": "LYV", "Kkr": "KKR", "Oreilly": "ORLY"}
+def compras(emp, ruta):
+    """Compras de directivos por empresa: [personas distintas, dólares en total, las 4 más grandes]. Bajo 10.000 dólares no cuenta."""
+    c = json.loads(ruta.read_text())["c"] if ruta.exists() else {}
+    for e in emp:
+        l = [x for x in c.get(e["s"], []) if x[3] >= 10000] if e["p"] == "Estados Unidos" else []
+        e["di"] = [len({x[1] for x in l}), sum(x[3] for x in l), sorted(l, key=lambda x: -x[3])[:4]] if l else None
+
 def carteras(gr, emp):
     """Lo que declararon los grandes: sus 10 mayores posiciones, y en cada empresa quién la tiene entre las 25 mayores."""
     hay = {e["s"]: e for e in emp}; o = []
@@ -489,6 +496,7 @@ def main():
     rg = json.loads((AQUI / "reglas.json").read_text()) if (AQUI / "reglas.json").exists() else None
     # Cierres del S&P 500 (con dividendos) para comparar las compras propias de cada visitante
     ivv = precios["SPY"].dropna().iloc[-500:]; ivv = [[str(i.date()), round(float(v), 2)] for i, v in ivv.items()]
+    compras(emp, AQUI / "directivos.json")
     d = limpio({"gr": carteras(hi.get("gr"), emp), "ivv": ivv, "rg": rg, "gv": grupo_verde(emp, precios), "maes": MAESTROS, "fo": fo, "pru": hi.get("pru") if HISTORIA_REVISADA else None, "bk": hi.get("bk") or json.loads((AQUI / "berkshire.json").read_text()), "sen": sen, "ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
       "car": {"inicio": c["inicio"], "hist": c["hist"], "pos": list(c["pos"])}})
     js = json.dumps(d, ensure_ascii=False, allow_nan=False)
