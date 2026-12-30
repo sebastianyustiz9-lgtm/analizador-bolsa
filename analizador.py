@@ -241,7 +241,7 @@ def semaforo(r, ter):
     """Reglas fijas, sin predicción. Verde: cumple las 7. Amarillo: buena empresa a la que le falta algo. Rojo: no está entre las mejores."""
     pico = r.normal > 0 and r.pe > 0 and r.marketCap / r.pe > 2 * r.normal
     c = [("Está en el 20% con mejor puntaje", r.lugar >= .8),
-      ("No está cara: precio con 50 puntos o más", r.valor >= 50),
+      ("No está cara: precio con 50 puntos o más y hasta 35 veces sus ganancias", r.valor >= 50 and not r.pe > 35),
       ("Sus cuentas son sólidas", r.solidez >= 50 or (r.sector == "Finanzas" and r.calidad >= 50)),
       ("Sus ganancias no parecen un pico pasajero", not pico),
       ("Va en alza: sobre su promedio de 200 días", r.sobre200 > 0),
