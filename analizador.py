@@ -343,7 +343,7 @@ def cartera(top, precios, ruta, hoy):
 
 
 # ---------- fondos ----------
-FONDOS = {"IVV": "Copia el S&P 500", "VOO": "Copia el S&P 500", "SPY": "Copia el S&P 500", "QQQ": "100 grandes del Nasdaq, casi todo tecnología",
+FONDOS = {"IVV": "Copia el S&P 500", "VOO": "Copia el S&P 500", "SPY": "Copia el S&P 500", "QQQ": "100 grandes del Nasdaq, con mucho peso en tecnología",
  "VTI": "Toda la bolsa de Estados Unidos", "SCHD": "Empresas de Estados Unidos que pagan dividendos", "VXUS": "Todo el mundo menos Estados Unidos", "VT": "Todo el mundo"}
 def fondos(precios=None):
     costo = {}
