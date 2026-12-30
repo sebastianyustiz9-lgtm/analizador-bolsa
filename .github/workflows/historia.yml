@@ -1,8 +1,7 @@
 name: Examen Buffett y prueba histórica
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "23 14 * * 6"   # sábados
+  # En pausa: la SEC rechaza al robot. Al resolverlo, agregar: schedule / cron "23 14 * * 6"
 permissions:
   contents: write
 concurrency: analizar
@@ -16,6 +15,7 @@ jobs:
         with: {python-version: "3.12"}
       - run: pip install -r requirements.txt
       - run: python -u historia.py
+        env: {SEC_CORREO: "${{ secrets.SEC_CORREO }}"}
       - run: |
           git config user.name "robot-analizador"
           git config user.email "actions@users.noreply.github.com"

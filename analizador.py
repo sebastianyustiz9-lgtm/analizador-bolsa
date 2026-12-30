@@ -36,8 +36,8 @@ PESOS = {"valor": .20, "calidad": .24, "solidez": .14, "crecimiento": .12, "magi
 CAMPOS = ["trailingPE", "forwardPE", "priceToBook", "returnOnEquity", "returnOnAssets", "operatingMargins", "profitMargins",
  "debtToEquity", "revenueGrowth", "earningsGrowth", "enterpriseToEbitda", "freeCashflow", "operatingCashflow", "marketCap",
  "currentPrice", "currency", "financialCurrency", "sector", "shortName"]
-EXTRA = ["fscore", "bruta", "activos", "papel", "reparto", "normal", "ult"]   # salen de los balances anuales
-VERSION = 3   # si cambia lo que se saca de los balances, se bajan todos de nuevo
+EXTRA = ["fscore", "bruta", "activos", "papel", "reparto", "normal", "ult", "anual"]   # salen de los balances anuales
+VERSION = 4   # si cambia lo que se saca de los balances, se bajan todos de nuevo
 REPETIDAS = {"GOOG", "FOX", "NWS"}   # segunda clase de acción de la misma empresa
 COMISION, INICIAL, N = .001, 10000.0, 10
 
@@ -81,6 +81,7 @@ def medir(res, bal, caja):
     hay = [x for x in sen if not np.isnan(x)]
     return {"fscore": sum(hay) / len(hay) * 9 if len(hay) >= 6 else None, "bruta": num(q(bru, act, a)), "activos": act[a] / act[b] - 1,
       "papel": num(ra - ca),  # ganancia que no llegó en efectivo (Sloan): mientras más baja, mejor
+      "anual": [[y, gan[y], f(bal, "Stockholders Equity", "Common Stock Equity").get(y), f(caja, "Free Cash Flow").get(y), deu.get(y)] for y in sorted(gan)],
       "ult": gan.get(max(gan)) if gan else None,
       "normal": sum(gan.values()) / len(gan) if len(gan) >= 3 else None,  # ganancia promedio de varios años (Graham)
       "reparto": -div.get(a, 0) - rec.get(a, 0) - emi.get(a, 0) if a in ope else None}
@@ -148,7 +149,7 @@ def datos_ejemplo():
           debtToEquity=abs(r.normal(80, 60)), revenueGrowth=r.normal(.07, .1), earningsGrowth=r.normal(.1, .2),
           enterpriseToEbitda=max(3, r.normal(13, 5)), freeCashflow=r.normal(5, 3)*1e9, operatingCashflow=6e9, marketCap=1e11,
           currentPrice=p[s][-1], currency="USD", financialCurrency="USD", shortName=x,
-          fscore=float(np.clip(round(5.5 + 1.5*q + r.normal()), 0, 9)), bruta=max(.02, .3 + .12*q), activos=r.normal(.07, .1), papel=r.normal(-.03, .04), reparto=r.normal(3, 2)*1e9, ult=5e9, normal=max(.5, r.normal(5, 2))*1e9))
+          fscore=float(np.clip(round(5.5 + 1.5*q + r.normal()), 0, 9)), bruta=max(.02, .3 + .12*q), activos=r.normal(.07, .1), papel=r.normal(-.03, .04), reparto=r.normal(3, 2)*1e9, anual=[[2022+j, 5e9*(1.05+.05*q)**j, 2.5e10, 5e9, 8e9] for j in range(4)], ult=5e9, normal=max(.5, r.normal(5, 2))*1e9))
     for m in MERCADOS: p[m] = 100 * np.exp(np.cumsum(r.normal(.0003, .01, 504)))
     return pd.DataFrame(filas), pd.DataFrame(p, index=fechas)
 
@@ -172,7 +173,8 @@ def puntuar(f, precios):
     f = f.copy()
     for c in CAMPOS:
         if c not in ("currency", "financialCurrency", "sector", "shortName"): f[c] = f[c].map(num)
-    for c in EXTRA: f[c] = f[c].map(num) if c in f else np.nan
+    for c in EXTRA:
+        if c != "anual": f[c] = f[c].map(num) if c in f else np.nan
     f["sector"] = f["sector"].map(lambda x: SECTOR.get(x, "Otro"))
     P = {s: precios[s].dropna() for s in precios}; fin_datos = precios.index[-1]
     vacia = pd.Series(dtype=float)
@@ -189,6 +191,7 @@ def puntuar(f, precios):
     mezcla = f.financialCurrency.notna() & f.currency.notna() & (f.financialCurrency != f.currency)
     # Con moneda distinta se convierte al dólar y se usa la ganancia del último año informado
     fx = (f["cambio"].map(num) if "cambio" in f else pd.Series(1.0, index=f.index)).where(f.currency.eq("USD"))
+    f["fxr"] = fx
     for c in ("normal", "ult", "reparto", "freeCashflow"): f[c] = f[c] * fx
     pe = f.trailingPE.where((f.trailingPE > 0) & ~mezcla).fillna((f.marketCap / f.ult).where(mezcla & (f.ult > 0))); pb = f.priceToBook.where((f.priceToBook > 0) & ~mezcla)
     ev = f.enterpriseToEbitda.where((f.enterpriseToEbitda > 0) & ~fin & ~mezcla)
@@ -234,6 +237,33 @@ def riesgos(r):
     if r.caida < -.35: o.append(f"Llegó a caer {abs(r.caida)*100:.0f}% en los últimos dos años")
     if r.mezcla: o.append("Informa en otra moneda: su precio se mide con el último año informado")
     return o[:4] or ["Sin alertas en los datos, pero igual puede caer con el mercado"]
+
+
+# ---------- examen Buffett ----------
+def valor(caja, crec, tasa, final=.025):
+    """Suma de la caja futura traída a hoy: 10 años creciendo y luego un ritmo lento para siempre."""
+    v, f = 0.0, caja
+    for a in range(1, 11): f *= 1 + crec; v += f / (1 + tasa) ** a
+    return v + f * (1 + final) / (tasa - final) / (1 + tasa) ** 10
+
+def examen(r):
+    """Criterios de Berkshire hechos números. Los límites son nuestros. Con 4 años de balances: Buffett miraba muchos más."""
+    x = r.get("anual")
+    if not isinstance(x, list) or len(x) < 4: return None
+    x = pd.DataFrame(x[-4:], columns=["y", "g", "p", "c", "d"]).astype(float); g = x.g; fin = r.sector == "Finanzas"
+    roe = (g / x.p.where(x.p > 0)).dropna(); cr = (g.iloc[-1] / g.iloc[0]) ** (1 / 3) - 1 if g.iloc[0] > 0 and g.iloc[-1] > 0 else np.nan
+    c = [("Ganó dinero los 4 años", (g > 0).all()), ("Rentabilidad de 15% o más en promedio, y nunca bajo 10%", len(roe) == 4 and roe.mean() >= .15 and roe.min() >= .10),
+      ("Sus ganancias crecieron 3% o más al año", cr >= .03)]; o = {}
+    if not fin:
+        d = x.d.iloc[-1]; ca = x.c.dropna()
+        c += [("Podría pagar su deuda con 4 años de ganancias", g.iloc[-1] > 0 and (np.isnan(d) or d <= 4 * g.iloc[-1])),
+          ("Sus ganancias llegan en efectivo", len(ca) == 4 and g.sum() > 0 and ca.sum() >= .7 * g.sum())]
+        base = ca.iloc[-3:].mean() * r.fxr if len(ca) >= 3 else np.nan; m = False
+        if base > 0 and r.marketCap > 0 and r.precio > 0:
+            k = float(np.clip(cr if cr == cr else 0, 0, .08)); por = r.precio / r.marketCap
+            o = {"bajo": valor(base, k / 2, .11) * por, "alto": valor(base, k, .09) * por}; m = r.precio <= o["bajo"]
+        c.append(("Margen de seguridad: cuesta menos que un cálculo prudente de su valor", m))
+    c = [[a, bool(b)] for a, b in c]; return {"n": sum(b for _, b in c), "de": len(c), "c": c, **o}
 
 
 # ---------- semáforo ----------
@@ -354,7 +384,7 @@ def main():
     # Termómetro de Faber: índice frente a su promedio de 10 cierres mensuales
     mes = precios["SPY"].dropna().resample("ME").last(); ter = mes.iloc[-1] / mes.iloc[-10:].mean() - 1 if len(mes) >= 10 else None
     emp = [{"s": r.simbolo, "n": r.nombre, "p": r.pais, "sec": r.sector, "x": r.puntaje, "k": [r[k] for k in PESOS],
-      "pr": r.precio, "m": r.currency, "pe": r.pe, "roe": r.roe, "cr": r.crec, "fs": r.fscore if r.sector != "Finanzas" else None, "a": r.r12m, "t": r.r3m, "ok": razones(r), "ojo": riesgos(r), **dict(zip(("z", "c"), semaforo(r, ter)))}
+      "pr": r.precio, "m": r.currency, "pe": r.pe, "roe": r.roe, "cr": r.crec, "fs": r.fscore if r.sector != "Finanzas" else None, "a": r.r12m, "t": r.r3m, "ok": razones(r), "ojo": riesgos(r), **dict(zip(("z", "c"), semaforo(r, ter))), "bf": examen(r)}
       for _, r in t[t.puntaje.notna()].iterrows()]
     if not ej:
         vistas = [e for e in emp if e["p"] == "Estados Unidos"][:20] + [e for e in emp if e["p"] != "Estados Unidos"][:10]
@@ -365,12 +395,9 @@ def main():
            for s, n in MERCADOS.items() if s in P and P[s].notna().sum() > 252]
     sen = registrar(emp, precios, AQUI / ("senales_ejemplo.json" if ej else "senales.json"), hoy)
     hi = json.loads((AQUI / "historia.json").read_text()) if (AQUI / "historia.json").exists() else {}
-    for e in emp:
-        b = hi.get("ex", {}).get(e["s"])
-        if b: e["bf"] = {k: b.get(k) for k in ("n", "de", "c", "bajo", "alto", "años")}
     try: fo = fondos(precios.rename(columns={"SPY": "IVV"}) if ej else None)
     except Exception as x: print("sin fondos", type(x).__name__, x); fo = []
-    d = limpio({"fo": fo, "pru": hi.get("pru"), "bk": hi.get("bk"), "sen": sen, "ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
+    d = limpio({"fo": fo, "pru": hi.get("pru"), "bk": hi.get("bk") or json.loads((AQUI / "berkshire.json").read_text()), "sen": sen, "ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
       "car": {"inicio": c["inicio"], "hist": c["hist"], "pos": list(c["pos"])}})
     js = json.dumps(d, ensure_ascii=False, allow_nan=False)
     sal = AQUI / ("ejemplo.html" if ej else "index.html")

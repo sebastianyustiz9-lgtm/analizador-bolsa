@@ -1,13 +1,14 @@
 """Examen Buffett y prueba histórica con los balances oficiales que las empresas entregan a la SEC.
 Corre una vez por semana. Crea historia.json. No usa datos del futuro: en cada fecha solo cuenta lo que ya estaba publicado."""
-import io, json, sys, time, datetime as dt, re
+import io, json, os, sys, time, datetime as dt, re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 import numpy as np, pandas as pd
-from analizador import LISTA_EEUU, REPETIDAS, SECTOR, PESOS, pct, prom, limpio, num
+from analizador import LISTA_EEUU, REPETIDAS, SECTOR, PESOS, pct, prom, limpio, num, valor
 
 AQUI = Path(__file__).parent
-UA = {"User-Agent": "analizador-bolsa sebastianyustiz9-lgtm@users.noreply.github.com"}
+# La SEC pide que cada robot se identifique con un correo de contacto real: va en el secreto SEC_CORREO, nunca en el código
+UA = {"User-Agent": "analizador-bolsa " + os.environ.get("SEC_CORREO", "")}
 FLUJO = {"gan": ["NetIncomeLoss", "ProfitLoss", "NetIncomeLossAvailableToCommonStockholdersBasic"],
  "ope": ["NetCashProvidedByUsedInOperatingActivities", "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"],
  "inv": ["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets", "PaymentsToAcquireOtherPropertyPlantAndEquipment"],
@@ -47,11 +48,6 @@ def u(s, k, i=-1):
 
 
 # ---------- examen Buffett ----------
-def valor(caja, crec, tasa, final=.025):
-    v, f = 0.0, caja
-    for a in range(1, 11): f *= 1 + crec; v += f / (1 + tasa) ** a
-    return v + f * (1 + final) / (tasa - final) / (1 + tasa) ** 10
-
 def buffett(s, precio, factor, sector):
     if not s or len(s["gan"]) < 8: return None
     g = s["gan"].iloc[-10:]; n = len(g); fin = sector == "Finanzas"
@@ -137,6 +133,7 @@ def berkshire():
 
 def main():
     import requests, yfinance as yf
+    if not UA["User-Agent"].count("@"): sys.exit("Falta el correo de contacto que pide la SEC.")
     t = pd.read_csv(io.StringIO(requests.get(LISTA_EEUU, timeout=30).text)); t = t[~t.Symbol.isin(REPETIDAS)]
     t["s"] = t.Symbol.str.replace(".", "-"); meta = {s: (SECTOR.get(g, "Otro"), d if isinstance(d, str) else "1900-01-01") for s, g, d in zip(t.s, t["GICS Sector"], t["Date added"])}
     tablas = {}
