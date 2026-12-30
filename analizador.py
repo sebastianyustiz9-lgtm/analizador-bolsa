@@ -9,14 +9,20 @@ import numpy as np, pandas as pd
 
 AQUI = Path(__file__).parent
 LISTA_EEUU = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"
-CHILE = {"SQM-B.SN": "SQM", "CHILE.SN": "Banco de Chile", "BSANTANDER.SN": "Banco Santander Chile", "BCI.SN": "Bci",
- "ITAUCL.SN": "Itaú Chile", "CENCOSUD.SN": "Cencosud", "FALABELLA.SN": "Falabella", "COPEC.SN": "Empresas Copec",
- "CMPC.SN": "CMPC", "ENELAM.SN": "Enel Américas", "ENELCHILE.SN": "Enel Chile", "COLBUN.SN": "Colbún",
- "LTM.SN": "LATAM Airlines", "PARAUCO.SN": "Parque Arauco", "MALLPLAZA.SN": "Mallplaza", "CENCOMALLS.SN": "Cencomalls",
- "ANDINA-B.SN": "Embotelladora Andina", "CCU.SN": "CCU", "CONCHATORO.SN": "Concha y Toro", "AGUAS-A.SN": "Aguas Andinas",
- "IAM.SN": "IAM", "ENTEL.SN": "Entel", "CAP.SN": "CAP", "VAPORES.SN": "Vapores", "QUINENCO.SN": "Quiñenco",
- "ILC.SN": "ILC", "ECL.SN": "Engie Energía Chile", "RIPLEY.SN": "Ripley", "SMU.SN": "SMU", "SONDA.SN": "Sonda"}
-MERCADOS = {"SPY": "Estados Unidos (500 grandes)", "ECH": "Chile", "EWZ": "Brasil", "EWW": "México", "VGK": "Europa",
+# Empresas grandes de otros países que se compran en dólares en la bolsa de Estados Unidos
+MUNDO = {"Taiwán": {"TSM": "TSMC"}, "Países Bajos": {"ASML": "ASML", "ING": "ING"},
+ "Reino Unido": {"AZN": "AstraZeneca", "SHEL": "Shell", "HSBC": "HSBC", "UL": "Unilever", "BP": "BP", "GSK": "GSK", "RIO": "Rio Tinto", "BTI": "British American Tobacco", "DEO": "Diageo", "RELX": "RELX", "NGG": "National Grid", "BCS": "Barclays"},
+ "Suiza": {"NVS": "Novartis", "UBS": "UBS"}, "Dinamarca": {"NVO": "Novo Nordisk"}, "Alemania": {"SAP": "SAP", "DB": "Deutsche Bank"},
+ "Francia": {"TTE": "TotalEnergies", "SNY": "Sanofi"}, "España": {"SAN": "Banco Santander", "BBVA": "BBVA", "TEF": "Telefónica"},
+ "Italia": {"RACE": "Ferrari", "E": "Eni"}, "Bélgica": {"BUD": "AB InBev"}, "Suecia": {"SPOT": "Spotify"}, "Noruega": {"EQNR": "Equinor"},
+ "Japón": {"TM": "Toyota", "SONY": "Sony", "MUFG": "Mitsubishi UFJ", "HMC": "Honda", "SMFG": "Sumitomo Mitsui", "MFG": "Mizuho", "TAK": "Takeda"},
+ "Canadá": {"RY": "Royal Bank of Canada", "TD": "Toronto-Dominion", "SHOP": "Shopify", "ENB": "Enbridge", "CNQ": "Canadian Natural", "CNI": "Canadian National", "BN": "Brookfield", "AEM": "Agnico Eagle"},
+ "Australia": {"BHP": "BHP"}, "Corea del Sur": {"KB": "KB Financial", "SKM": "SK Telecom"},
+ "India": {"HDB": "HDFC Bank", "IBN": "ICICI Bank", "INFY": "Infosys"},
+ "China": {"BABA": "Alibaba", "PDD": "PDD", "JD": "JD.com", "BIDU": "Baidu", "NTES": "NetEase", "TCOM": "Trip.com"},
+ "Brasil": {"VALE": "Vale", "PBR": "Petrobras", "ITUB": "Itaú Unibanco", "NU": "Nubank"}, "Argentina": {"MELI": "Mercado Libre"},
+ "México": {"AMX": "América Móvil", "FMX": "FEMSA"}}
+MERCADOS = {"SPY": "Estados Unidos (500 grandes)", "EWZ": "Brasil", "EWW": "México", "VGK": "Europa",
  "EWJ": "Japón", "MCHI": "China", "INDA": "India", "XLK": "Tecnología", "XLV": "Salud", "XLF": "Finanzas",
  "XLE": "Energía", "XLY": "Consumo no esencial", "XLP": "Consumo básico", "XLI": "Industria", "XLU": "Servicios básicos",
  "XLB": "Materiales", "XLRE": "Inmobiliario", "XLC": "Comunicaciones", "GLD": "Oro", "COPX": "Mineras de cobre", "TLT": "Bonos largos de EE. UU."}
@@ -30,8 +36,8 @@ PESOS = {"valor": .20, "calidad": .24, "solidez": .14, "crecimiento": .12, "magi
 CAMPOS = ["trailingPE", "forwardPE", "priceToBook", "returnOnEquity", "returnOnAssets", "operatingMargins", "profitMargins",
  "debtToEquity", "revenueGrowth", "earningsGrowth", "enterpriseToEbitda", "freeCashflow", "operatingCashflow", "marketCap",
  "currentPrice", "currency", "financialCurrency", "sector", "shortName"]
-EXTRA = ["fscore", "bruta", "activos", "papel", "reparto", "normal"]   # salen de los balances anuales
-VERSION = 2   # si cambia lo que se saca de los balances, se bajan todos de nuevo
+EXTRA = ["fscore", "bruta", "activos", "papel", "reparto", "normal", "ult"]   # salen de los balances anuales
+VERSION = 3   # si cambia lo que se saca de los balances, se bajan todos de nuevo
 REPETIDAS = {"GOOG", "FOX", "NWS"}   # segunda clase de acción de la misma empresa
 COMISION, INICIAL, N = .001, 10000.0, 10
 
@@ -75,6 +81,7 @@ def medir(res, bal, caja):
     hay = [x for x in sen if not np.isnan(x)]
     return {"fscore": sum(hay) / len(hay) * 9 if len(hay) >= 6 else None, "bruta": num(q(bru, act, a)), "activos": act[a] / act[b] - 1,
       "papel": num(ra - ca),  # ganancia que no llegó en efectivo (Sloan): mientras más baja, mejor
+      "ult": gan.get(max(gan)) if gan else None,
       "normal": sum(gan.values()) / len(gan) if len(gan) >= 3 else None,  # ganancia promedio de varios años (Graham)
       "reparto": -div.get(a, 0) - rec.get(a, 0) - emi.get(a, 0) if a in ope else None}
 
@@ -98,7 +105,7 @@ def datos_reales():
     import requests, yfinance as yf
     t = pd.read_csv(io.StringIO(requests.get(LISTA_EEUU, timeout=30).text))
     emp = {s.replace(".", "-"): (n, "Estados Unidos", g) for s, n, g in zip(t["Symbol"], t["Security"], t["GICS Sector"]) if s not in REPETIDAS}
-    emp |= {s: (n, "Chile", None) for s, n in CHILE.items()}
+    emp |= {s: (n, pais, None) for pais, g in MUNDO.items() for s, n in g.items() if s not in emp}
     todos = list(emp) + list(MERCADOS)
     trozos = []
     for i in range(0, len(todos), 100):
@@ -117,7 +124,13 @@ def datos_reales():
                 print("reintento", s, type(e).__name__); time.sleep(5 * (intento + 1))
         filas.append({"simbolo": s, "nombre": n, "pais": pais, **{c: info.get(c) for c in CAMPOS}, "sector": info.get("sector") or sec})
         time.sleep(.25)
-    return pd.DataFrame(con_balances(filas, yf, AQUI / "balances.json")), precios
+    t = pd.DataFrame(con_balances(filas, yf, AQUI / "balances.json"))
+    otras = sorted({m for m in t.financialCurrency.dropna() if m != "USD"}); t["cambio"] = np.nan; t.loc[t.financialCurrency.eq("USD"), "cambio"] = 1.0
+    if otras:   # dólares por cada unidad de la moneda en que informa la empresa
+        fx = yf.download([m + "USD=X" for m in otras], period="1mo", progress=False)["Close"].ffill().iloc[-1]
+        t["cambio"] = t["cambio"].fillna(t.financialCurrency.map({m: num(fx.get(m + "USD=X")) for m in otras}))
+        print("monedas", {m: num(fx.get(m + "USD=X")) for m in otras})
+    return t, precios
 
 
 def datos_ejemplo():
@@ -129,13 +142,13 @@ def datos_ejemplo():
     for i, (x, y) in enumerate((x, y) for x in a for y in b):
         s = f"EJ{i+1:02d}"; q = r.normal()
         p[s] = 50 * np.exp(np.cumsum(r.normal(.0003 + .0004*q, .012 + .008*r.random(), 504)))
-        filas.append(dict(simbolo=s, nombre=f"{x} {y}", pais="Chile" if i % 4 == 0 else "Estados Unidos", sector=sec[y],
+        filas.append(dict(simbolo=s, nombre=f"{x} {y}", pais="Japón" if i % 4 == 0 else "Estados Unidos", sector=sec[y],
           trailingPE=max(5, r.normal(20, 8)), forwardPE=max(5, r.normal(18, 7)), priceToBook=abs(r.normal(3, 2)) + .3,
           returnOnEquity=.14 + .08*q, returnOnAssets=.07 + .03*q, operatingMargins=.16 + .07*q, profitMargins=.1 + .06*q,
           debtToEquity=abs(r.normal(80, 60)), revenueGrowth=r.normal(.07, .1), earningsGrowth=r.normal(.1, .2),
           enterpriseToEbitda=max(3, r.normal(13, 5)), freeCashflow=r.normal(5, 3)*1e9, operatingCashflow=6e9, marketCap=1e11,
           currentPrice=p[s][-1], currency="USD", financialCurrency="USD", shortName=x,
-          fscore=float(np.clip(round(5.5 + 1.5*q + r.normal()), 0, 9)), bruta=max(.02, .3 + .12*q), activos=r.normal(.07, .1), papel=r.normal(-.03, .04), reparto=r.normal(3, 2)*1e9, normal=max(.5, r.normal(5, 2))*1e9))
+          fscore=float(np.clip(round(5.5 + 1.5*q + r.normal()), 0, 9)), bruta=max(.02, .3 + .12*q), activos=r.normal(.07, .1), papel=r.normal(-.03, .04), reparto=r.normal(3, 2)*1e9, ult=5e9, normal=max(.5, r.normal(5, 2))*1e9))
     for m in MERCADOS: p[m] = 100 * np.exp(np.cumsum(r.normal(.0003, .01, 504)))
     return pd.DataFrame(filas), pd.DataFrame(p, index=fechas)
 
@@ -174,15 +187,18 @@ def puntuar(f, precios):
     fin = f.sector.eq("Finanzas")
     # Si la empresa informa en una moneda y cotiza en otra, las razones que las mezclan no son confiables
     mezcla = f.financialCurrency.notna() & f.currency.notna() & (f.financialCurrency != f.currency)
-    pe = f.trailingPE.where((f.trailingPE > 0) & ~mezcla); pb = f.priceToBook.where((f.priceToBook > 0) & ~mezcla)
+    # Con moneda distinta se convierte al dólar y se usa la ganancia del último año informado
+    fx = (f["cambio"].map(num) if "cambio" in f else pd.Series(1.0, index=f.index)).where(f.currency.eq("USD"))
+    for c in ("normal", "ult", "reparto", "freeCashflow"): f[c] = f[c] * fx
+    pe = f.trailingPE.where((f.trailingPE > 0) & ~mezcla).fillna((f.marketCap / f.ult).where(mezcla & (f.ult > 0))); pb = f.priceToBook.where((f.priceToBook > 0) & ~mezcla)
     ev = f.enterpriseToEbitda.where((f.enterpriseToEbitda > 0) & ~fin & ~mezcla)
-    fcf = (f.freeCashflow / f.marketCap).where(~fin & ~mezcla)
+    fcf = (f.freeCashflow / f.marketCap).where(~fin)
     crec = f.earningsGrowth.clip(-1, 1)          # evita que un rebote desde casi cero domine
     peg = (pe / (crec * 100)).where(crec > .02)
     roe = f.returnOnEquity.where(f.returnOnEquity.abs() < 1.5)  # patrimonio casi nulo distorsiona
     deuda = f.debtToEquity.where(~fin)
-    normal = (f.normal / f.marketCap).where(~mezcla)
-    f["valor"] = prom(pct(pe, False), pct(normal), pct(pb, False), pct(fcf), pct((f.reparto / f.marketCap).where(~mezcla)))
+    normal = (f.normal / f.marketCap)
+    f["valor"] = prom(pct(pe, False), pct(normal), pct(pb, False), pct(fcf), pct((f.reparto / f.marketCap)))
     f["calidad"] = prom(pct(roe), pct(f.returnOnAssets), pct(f.operatingMargins), pct(deuda, False), pct(f.bruta.where(~fin)))
     # Piotroski no se diseñó para bancos; crecer en activos demasiado rápido suele anticipar peores retornos
     partes = [(pct(f.fscore), .6), (pct(f.activos, False), .2), (pct(f.papel, False), .2)]
@@ -207,7 +223,7 @@ def razones(r): return [FRASE[k] for k in sorted(PESOS, key=lambda k: -(r[k] if 
 def riesgos(r):
     o = []
     if r.pe > 35: o.append(f"Cara: se paga {r.pe:.0f} veces lo que gana al año")
-    if r.normal > 0 and r.pe > 0 and r.marketCap / r.pe > 2 * r.normal and not r.mezcla: o.append("Gana más del doble que su promedio de años recientes: puede ser un pico pasajero")
+    if r.normal > 0 and r.pe > 0 and r.marketCap / r.pe > 2 * r.normal: o.append("Gana más del doble que su promedio de años recientes: puede ser un pico pasajero")
     if r.deuda > 150: o.append("Deuda alta")
     if r.fscore <= 3 and r.sector != "Finanzas": o.append(f"Cuentas débiles: {r.fscore:.0f} de 9 en la prueba de Piotroski")
     if r.papel > .05 and r.sector != "Finanzas": o.append("Parte de sus ganancias no llegó en efectivo")
@@ -216,14 +232,14 @@ def riesgos(r):
     if r.r12m > .8: o.append(f"Ya subió {r.r12m*100:.0f}% en un año: puede corregir")
     if r.vol > .4: o.append("Precio muy inestable")
     if r.caida < -.35: o.append(f"Llegó a caer {abs(r.caida)*100:.0f}% en los últimos dos años")
-    if r.mezcla: o.append("Informa en otra moneda: faltan medidas de precio")
+    if r.mezcla: o.append("Informa en otra moneda: su precio se mide con el último año informado")
     return o[:4] or ["Sin alertas en los datos, pero igual puede caer con el mercado"]
 
 
 # ---------- semáforo ----------
 def semaforo(r, ter):
     """Reglas fijas, sin predicción. Verde: cumple las 7. Amarillo: buena empresa a la que le falta algo. Rojo: no está entre las mejores."""
-    pico = r.normal > 0 and r.pe > 0 and r.marketCap / r.pe > 2 * r.normal and not r.mezcla
+    pico = r.normal > 0 and r.pe > 0 and r.marketCap / r.pe > 2 * r.normal
     c = [("Está en el 20% con mejor puntaje", r.lugar >= .8),
       ("No está cara: precio con 50 puntos o más", r.valor >= 50),
       ("Sus cuentas son sólidas", r.solidez >= 50 or (r.sector == "Finanzas" and r.calidad >= 50)),
@@ -237,6 +253,7 @@ def semaforo(r, ter):
 def registrar(emp, precios, ruta, hoy):
     """Anota cada señal verde nueva y mide cómo le va frente al S&P 500."""
     g = json.loads(ruta.read_text()) if ruta.exists() else {"act": [], "todas": []}
+    g["todas"] = [x for x in g["todas"] if x["pais"] != "Chile"]
     P = precios.ffill(limit=5); px = lambda s: float(P[s].iloc[-1]) if s in P and pd.notna(P[s].iloc[-1]) else None
     verdes = [e["s"] for e in emp if e["z"] == "v"]; ult = {}
     for x in g["todas"]: ult[x["s"]] = x["f"]
@@ -319,7 +336,8 @@ def main():
       "pr": r.precio, "m": r.currency, "pe": r.pe, "roe": r.roe, "cr": r.crec, "fs": r.fscore if r.sector != "Finanzas" else None, "a": r.r12m, "t": r.r3m, "ok": razones(r), "ojo": riesgos(r), **dict(zip(("z", "c"), semaforo(r, ter)))}
       for _, r in t[t.puntaje.notna()].iterrows()]
     if not ej:
-        vistas = [e for e in emp if e["p"] == "Estados Unidos"][:20] + [e for e in emp if e["p"] == "Chile"][:10]
+        vistas = [e for e in emp if e["p"] == "Estados Unidos"][:20] + [e for e in emp if e["p"] != "Estados Unidos"][:10]
+        vistas += [e for e in emp if e["z"] == "v" and e not in vistas]
         for e in vistas: e["nt"] = noticias(e["n"]); time.sleep(1)
     P = precios.ffill()
     mer = [{"n": n, "a": cambio(P[s], 12), "t": cambio(P[s], 3), "c": P[s].dropna().iloc[-1] / P[s].dropna().iloc[-252:].max() - 1}
