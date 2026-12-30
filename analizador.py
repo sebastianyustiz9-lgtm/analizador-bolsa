@@ -4,6 +4,7 @@ Uso:  python analizador.py            (datos reales)
 No compra ni vende nada. La cartera es ficticia."""
 import io, json, sys, time, datetime as dt, urllib.parse, xml.etree.ElementTree as ET
 from pathlib import Path
+from zoneinfo import ZoneInfo
 import numpy as np, pandas as pd
 
 AQUI = Path(__file__).parent
@@ -29,7 +30,9 @@ PESOS = {"valor": .20, "calidad": .24, "solidez": .14, "crecimiento": .12, "magi
 CAMPOS = ["trailingPE", "forwardPE", "priceToBook", "returnOnEquity", "returnOnAssets", "operatingMargins", "profitMargins",
  "debtToEquity", "revenueGrowth", "earningsGrowth", "enterpriseToEbitda", "freeCashflow", "operatingCashflow", "marketCap",
  "currentPrice", "currency", "financialCurrency", "sector", "shortName"]
-EXTRA = ["fscore", "bruta", "activos", "papel", "reparto"]   # salen de los balances anuales
+EXTRA = ["fscore", "bruta", "activos", "papel", "reparto", "normal"]   # salen de los balances anuales
+VERSION = 2   # si cambia lo que se saca de los balances, se bajan todos de nuevo
+REPETIDAS = {"GOOG", "FOX", "NWS"}   # segunda clase de acción de la misma empresa
 COMISION, INICIAL, N = .001, 10000.0, 10
 
 
@@ -72,17 +75,18 @@ def medir(res, bal, caja):
     hay = [x for x in sen if not np.isnan(x)]
     return {"fscore": sum(hay) / len(hay) * 9 if len(hay) >= 6 else None, "bruta": num(q(bru, act, a)), "activos": act[a] / act[b] - 1,
       "papel": num(ra - ca),  # ganancia que no llegó en efectivo (Sloan): mientras más baja, mejor
+      "normal": sum(gan.values()) / len(gan) if len(gan) >= 3 else None,  # ganancia promedio de varios años (Graham)
       "reparto": -div.get(a, 0) - rec.get(a, 0) - emi.get(a, 0) if a in ope else None}
 
 def con_balances(filas, yf, ruta):
     """Los balances cambian poco: la primera vez se bajan todos y luego cada día se renueva una quinta parte."""
-    g = json.loads(ruta.read_text()) if ruta.exists() else {}
+    g = {k: v for k, v in (json.loads(ruta.read_text()) if ruta.exists() else {}).items() if v.get("ver") == VERSION}
     hoy = str(dt.date.today()); orden = sorted(filas, key=lambda x: g.get(x["simbolo"], {}).get("f", ""))
     faltan = [x for x in orden if x["simbolo"] not in g]
     for x in faltan + [x for x in orden if x["simbolo"] in g][:max(0, len(filas) // 5 - len(faltan))]:
         try:
             m = balances(yf.Ticker(x["simbolo"]))
-            if m: g[x["simbolo"]] = limpio({"f": hoy, **m})
+            if m: g[x["simbolo"]] = limpio({"f": hoy, "ver": VERSION, **m})
         except Exception as e: print("sin balance", x["simbolo"], type(e).__name__)
         time.sleep(.3)
     ruta.write_text(json.dumps(g))
@@ -93,7 +97,7 @@ def con_balances(filas, yf, ruta):
 def datos_reales():
     import requests, yfinance as yf
     t = pd.read_csv(io.StringIO(requests.get(LISTA_EEUU, timeout=30).text))
-    emp = {s.replace(".", "-"): (n, "Estados Unidos", g) for s, n, g in zip(t["Symbol"], t["Security"], t["GICS Sector"])}
+    emp = {s.replace(".", "-"): (n, "Estados Unidos", g) for s, n, g in zip(t["Symbol"], t["Security"], t["GICS Sector"]) if s not in REPETIDAS}
     emp |= {s: (n, "Chile", None) for s, n in CHILE.items()}
     todos = list(emp) + list(MERCADOS)
     trozos = []
@@ -101,6 +105,8 @@ def datos_reales():
         d = yf.download(todos[i:i+100], period="2y", auto_adjust=True, progress=False, threads=True)["Close"]
         trozos.append(d); time.sleep(2)
     precios = pd.concat(trozos, axis=1).sort_index()
+    ny = dt.datetime.now(ZoneInfo("America/New_York"))   # el día en curso solo cuenta cuando ya cerró la bolsa
+    if (ny.hour, ny.minute) < (16, 15): precios = precios[precios.index.date < ny.date()]
     filas = []
     for s, (n, pais, sec) in emp.items():
         info = {}
@@ -129,7 +135,7 @@ def datos_ejemplo():
           debtToEquity=abs(r.normal(80, 60)), revenueGrowth=r.normal(.07, .1), earningsGrowth=r.normal(.1, .2),
           enterpriseToEbitda=max(3, r.normal(13, 5)), freeCashflow=r.normal(5, 3)*1e9, operatingCashflow=6e9, marketCap=1e11,
           currentPrice=p[s][-1], currency="USD", financialCurrency="USD", shortName=x,
-          fscore=float(np.clip(round(5.5 + 1.5*q + r.normal()), 0, 9)), bruta=max(.02, .3 + .12*q), activos=r.normal(.07, .1), papel=r.normal(-.03, .04), reparto=r.normal(3, 2)*1e9))
+          fscore=float(np.clip(round(5.5 + 1.5*q + r.normal()), 0, 9)), bruta=max(.02, .3 + .12*q), activos=r.normal(.07, .1), papel=r.normal(-.03, .04), reparto=r.normal(3, 2)*1e9, normal=max(.5, r.normal(5, 2))*1e9))
     for m in MERCADOS: p[m] = 100 * np.exp(np.cumsum(r.normal(.0003, .01, 504)))
     return pd.DataFrame(filas), pd.DataFrame(p, index=fechas)
 
@@ -142,8 +148,12 @@ def pct(s, alto=True):
 def prom(*c, minimo=2):
     d = pd.concat(c, axis=1); return d.mean(axis=1).where(d.notna().sum(axis=1) >= minimo)
 
-def cambio(s, dias):
-    s = s.dropna(); return s.iloc[-1] / s.iloc[-1-dias] - 1 if len(s) > dias else np.nan
+def cambio(s, meses):
+    """Cambio por fecha de calendario: contar filas falla porque Chile y EE. UU. tienen feriados distintos."""
+    s = s.dropna()
+    if not len(s): return np.nan
+    antes = s.index[-1] - pd.DateOffset(months=meses)
+    return s.iloc[-1] / s.asof(antes) - 1 if s.index[0] <= antes else np.nan
 
 def puntuar(f, precios):
     f = f.copy()
@@ -151,11 +161,12 @@ def puntuar(f, precios):
         if c not in ("currency", "financialCurrency", "sector", "shortName"): f[c] = f[c].map(num)
     for c in EXTRA: f[c] = f[c].map(num) if c in f else np.nan
     f["sector"] = f["sector"].map(lambda x: SECTOR.get(x, "Otro"))
-    P = precios.ffill(limit=5)
-    col = lambda s: P[s].dropna() if s in P else pd.Series(dtype=float)
+    P = {s: precios[s].dropna() for s in precios}; fin_datos = precios.index[-1]
+    vacia = pd.Series(dtype=float)
+    col = lambda s: P[s] if s in P and len(P[s]) and (fin_datos - P[s].index[-1]).days <= 7 else vacia
     f["precio"] = [col(s).iloc[-1] if len(col(s)) else np.nan for s in f.simbolo]
-    f["r3m"] = [cambio(col(s), 63) for s in f.simbolo]
-    f["r12m"] = [cambio(col(s), 252) for s in f.simbolo]
+    f["r3m"] = [cambio(col(s), 3) for s in f.simbolo]
+    f["r12m"] = [cambio(col(s), 12) for s in f.simbolo]
     f["r12_1"] = [col(s).iloc[-22] / col(s).iloc[-253] - 1 if len(col(s)) > 252 else np.nan for s in f.simbolo]
     f["sobre200"] = [col(s).iloc[-1] / col(s).iloc[-200:].mean() - 1 if len(col(s)) >= 200 else np.nan for s in f.simbolo]
     f["vol"] = [col(s).pct_change().iloc[-252:].std() * 252**.5 if len(col(s)) > 252 else np.nan for s in f.simbolo]
@@ -170,10 +181,12 @@ def puntuar(f, precios):
     peg = (pe / (crec * 100)).where(crec > .02)
     roe = f.returnOnEquity.where(f.returnOnEquity.abs() < 1.5)  # patrimonio casi nulo distorsiona
     deuda = f.debtToEquity.where(~fin)
-    f["valor"] = prom(pct(pe, False), pct(pb, False), pct(fcf), pct((f.reparto / f.marketCap).where(~mezcla)))
+    normal = (f.normal / f.marketCap).where(~mezcla)
+    f["valor"] = prom(pct(pe, False), pct(normal), pct(pb, False), pct(fcf), pct((f.reparto / f.marketCap).where(~mezcla)))
     f["calidad"] = prom(pct(roe), pct(f.returnOnAssets), pct(f.operatingMargins), pct(deuda, False), pct(f.bruta.where(~fin)))
     # Piotroski no se diseñó para bancos; crecer en activos demasiado rápido suele anticipar peores retornos
-    f["solidez"] = (pct(f.fscore) * .6 + pct(f.activos, False) * .2 + pct(f.papel, False) * .2).where(~fin)
+    partes = [(pct(f.fscore), .6), (pct(f.activos, False), .2), (pct(f.papel, False), .2)]
+    f["solidez"] = (sum(x.fillna(0) * w for x, w in partes) / sum(x.notna() * w for x, w in partes)).where(~fin & f.fscore.notna())
     f["crecimiento"] = prom(pct(f.revenueGrowth), pct(crec), pct(peg, False))
     f["magica"] = prom(pct(ev, False), pct(f.returnOnAssets.where(~fin)))
     f["tendencia"] = prom(pct(f.r12_1), pct(f.sobre200))
@@ -193,6 +206,7 @@ def razones(r): return [FRASE[k] for k in sorted(PESOS, key=lambda k: -(r[k] if 
 def riesgos(r):
     o = []
     if r.pe > 35: o.append(f"Cara: se paga {r.pe:.0f} veces lo que gana al año")
+    if r.normal > 0 and r.pe > 0 and r.marketCap / r.pe > 2 * r.normal and not r.mezcla: o.append("Gana más del doble que su promedio de años recientes: puede ser un pico pasajero")
     if r.deuda > 150: o.append("Deuda alta")
     if r.fscore <= 3 and r.sector != "Finanzas": o.append(f"Cuentas débiles: {r.fscore:.0f} de 9 en la prueba de Piotroski")
     if r.papel > .05 and r.sector != "Finanzas": o.append("Parte de sus ganancias no llegó en efectivo")
@@ -264,7 +278,7 @@ def main():
         vistas = [e for e in emp if e["p"] == "Estados Unidos"][:20] + [e for e in emp if e["p"] == "Chile"][:10]
         for e in vistas: e["nt"] = noticias(e["n"]); time.sleep(1)
     P = precios.ffill()
-    mer = [{"n": n, "a": cambio(P[s], 252), "t": cambio(P[s], 63), "c": P[s].dropna().iloc[-1] / P[s].dropna().iloc[-252:].max() - 1}
+    mer = [{"n": n, "a": cambio(P[s], 12), "t": cambio(P[s], 3), "c": P[s].dropna().iloc[-1] / P[s].dropna().iloc[-252:].max() - 1}
            for s, n in MERCADOS.items() if s in P and P[s].notna().sum() > 252]
     # Termómetro de Faber: índice frente a su promedio de 10 cierres mensuales
     mes = P["SPY"].dropna().resample("ME").last(); ter = mes.iloc[-1] / mes.iloc[-10:].mean() - 1 if len(mes) >= 10 else None
