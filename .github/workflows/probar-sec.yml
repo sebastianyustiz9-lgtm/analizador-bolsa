@@ -1,0 +1,12 @@
+name: Probar acceso a la SEC
+on: workflow_dispatch
+jobs:
+  probar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env: {SEC_CORREO: "${{ secrets.SEC_CORREO }}"}
+        run: |
+          for u in https://data.sec.gov/api/xbrl/companyfacts/CIK0000320193.json https://data.sec.gov/submissions/CIK0001067983.json; do
+            curl -s --compressed -m 40 -o /tmp/r -w "RESULTADO %{http_code} %{size_download}\n" -A "analizador-bolsa $SEC_CORREO" "$u"; head -c 300 /tmp/r | tr '\n' ' '; echo; sleep 1
+          done
