@@ -2,7 +2,7 @@
 Uso:  python analizador.py            (datos reales)
       python analizador.py --ejemplo  (empresas inventadas, para probar)
 No compra ni vende nada. La cartera es ficticia."""
-import io, json, sys, time, datetime as dt, urllib.parse, xml.etree.ElementTree as ET
+import io, json, re, sys, time, datetime as dt, urllib.parse, xml.etree.ElementTree as ET
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import numpy as np, pandas as pd
@@ -220,12 +220,14 @@ def riesgos(r):
 
 
 # ---------- noticias en español ----------
+INGLES = re.compile(r"\b(the|of|to|and|for|how|why|what|which|with|is|are|stocks?|shares?|earnings|from|after|its|buy|by|on|at|vs)\b", re.I)
 def noticias(nombre):
     import requests
     q = urllib.parse.quote(f'"{nombre}" acciones when:7d')
     try:
         x = ET.fromstring(requests.get(f"https://news.google.com/rss/search?q={q}&hl=es-419&gl=CL&ceid=CL:es-419", timeout=20).content)
-        return [{"t": i.findtext("title"), "u": i.findtext("link")} for i in x.iter("item")][:3]
+        todas = [{"t": i.findtext("title") or "", "u": i.findtext("link")} for i in x.iter("item")]
+        return [n for n in todas if not INGLES.search(n["t"])][:3]   # solo titulares en español
     except Exception as e:
         print("sin noticias", nombre, type(e).__name__); return []
 
