@@ -36,8 +36,8 @@ PESOS = {"valor": .20, "calidad": .24, "solidez": .14, "crecimiento": .12, "magi
 CAMPOS = ["trailingPE", "forwardPE", "priceToBook", "returnOnEquity", "returnOnAssets", "operatingMargins", "profitMargins",
  "debtToEquity", "revenueGrowth", "earningsGrowth", "enterpriseToEbitda", "freeCashflow", "operatingCashflow", "marketCap",
  "currentPrice", "currency", "financialCurrency", "sector", "shortName"]
-EXTRA = ["fscore", "bruta", "activos", "papel", "reparto", "normal", "ult", "anual"]   # salen de los balances anuales
-VERSION = 4   # si cambia lo que se saca de los balances, se bajan todos de nuevo
+EXTRA = ["fscore", "bruta", "activos", "papel", "reparto", "normal", "ult", "anual", "det"]   # salen de los balances anuales
+VERSION = 5   # si cambia lo que se saca de los balances, se bajan todos de nuevo
 REPETIDAS = {"GOOG", "FOX", "NWS"}   # segunda clase de acción de la misma empresa
 COMISION, INICIAL, N = .001, 10000.0, 10
 
@@ -82,6 +82,10 @@ def medir(res, bal, caja):
     return {"fscore": sum(hay) / len(hay) * 9 if len(hay) >= 6 else None, "bruta": num(q(bru, act, a)), "activos": act[a] / act[b] - 1,
       "papel": num(ra - ca),  # ganancia que no llegó en efectivo (Sloan): mientras más baja, mejor
       "anual": [[y, gan[y], f(bal, "Stockholders Equity", "Common Stock Equity").get(y), f(caja, "Free Cash Flow").get(y), deu.get(y)] for y in sorted(gan)],
+      "det": {k: f(t, *n).get(a) for k, t, n in (("ebit", res, ("EBIT", "Operating Income")), ("inte", res, ("Interest Expense", "Interest Expense Non Operating")), ("bru", res, ("Gross Profit",)),
+         ("ven", res, ("Total Revenue",)), ("ope", res, ("Operating Income",)), ("act", bal, ("Total Assets",)), ("ac", bal, ("Current Assets",)), ("pc", bal, ("Current Liabilities",)),
+         ("fijo", bal, ("Net PPE",)), ("td", bal, ("Total Debt",)), ("efe", bal, ("Cash Cash Equivalents And Short Term Investments", "Cash And Cash Equivalents")), ("pat", bal, ("Stockholders Equity", "Common Stock Equity")),
+         ("div", caja, ("Cash Dividends Paid", "Common Stock Dividend Paid")))},
       "ult": gan.get(max(gan)) if gan else None,
       "normal": sum(gan.values()) / len(gan) if len(gan) >= 3 else None,  # ganancia promedio de varios años (Graham)
       "reparto": -div.get(a, 0) - rec.get(a, 0) - emi.get(a, 0) if a in ope else None}
@@ -149,7 +153,7 @@ def datos_ejemplo():
           debtToEquity=abs(r.normal(80, 60)), revenueGrowth=r.normal(.07, .1), earningsGrowth=r.normal(.1, .2),
           enterpriseToEbitda=max(3, r.normal(13, 5)), freeCashflow=r.normal(5, 3)*1e9, operatingCashflow=6e9, marketCap=1e11,
           currentPrice=p[s][-1], currency="USD", financialCurrency="USD", shortName=x,
-          fscore=float(np.clip(round(5.5 + 1.5*q + r.normal()), 0, 9)), bruta=max(.02, .3 + .12*q), activos=r.normal(.07, .1), papel=r.normal(-.03, .04), reparto=r.normal(3, 2)*1e9, anual=[[2022+j, 5e9*(1.05+.05*q)**j, 2.5e10, 5e9, 8e9] for j in range(4)], ult=5e9, normal=max(.5, r.normal(5, 2))*1e9))
+          fscore=float(np.clip(round(5.5 + 1.5*q + r.normal()), 0, 9)), bruta=max(.02, .3 + .12*q), activos=r.normal(.07, .1), papel=r.normal(-.03, .04), reparto=r.normal(3, 2)*1e9, det=dict(ebit=7e9, inte=3e8, bru=2e10, ven=4e10, ope=7e9, act=5e10, ac=2e10, pc=9e9, fijo=1e10, td=8e9, efe=5e9, pat=2.5e10, div=-1e9), anual=[[2022+j, 5e9*(1.05+.05*q)**j, 2.5e10, 5e9, 8e9] for j in range(4)], ult=5e9, normal=max(.5, r.normal(5, 2))*1e9))
     for m in MERCADOS: p[m] = 100 * np.exp(np.cumsum(r.normal(.0003, .01, 504)))
     return pd.DataFrame(filas), pd.DataFrame(p, index=fechas)
 
@@ -174,7 +178,7 @@ def puntuar(f, precios):
     for c in CAMPOS:
         if c not in ("currency", "financialCurrency", "sector", "shortName"): f[c] = f[c].map(num)
     for c in EXTRA:
-        if c != "anual": f[c] = f[c].map(num) if c in f else np.nan
+        if c not in ("anual", "det"): f[c] = f[c].map(num) if c in f else np.nan
     f["sector"] = f["sector"].map(lambda x: SECTOR.get(x, "Otro"))
     P = {s: precios[s].dropna() for s in precios}; fin_datos = precios.index[-1]
     vacia = pd.Series(dtype=float)
@@ -185,6 +189,7 @@ def puntuar(f, precios):
     f["r12_1"] = [col(s).iloc[-22] / col(s).iloc[-253] - 1 if len(col(s)) > 252 else np.nan for s in f.simbolo]
     f["sobre200"] = [col(s).iloc[-1] / col(s).iloc[-200:].mean() - 1 if len(col(s)) >= 200 else np.nan for s in f.simbolo]
     f["vol"] = [col(s).pct_change().iloc[-252:].std() * 252**.5 if len(col(s)) > 252 else np.nan for s in f.simbolo]
+    f["bajomax"] = [col(s).iloc[-1] / col(s).iloc[-252:].max() - 1 if len(col(s)) > 252 else np.nan for s in f.simbolo]
     f["caida"] = [(col(s) / col(s).cummax() - 1).min() if len(col(s)) > 252 else np.nan for s in f.simbolo]
     fin = f.sector.eq("Finanzas")
     # Si la empresa informa en una moneda y cotiza en otra, las razones que las mezclan no son confiables
@@ -246,24 +251,56 @@ def valor(caja, crec, tasa, final=.025):
     for a in range(1, 11): f *= 1 + crec; v += f / (1 + tasa) ** a
     return v + f * (1 + final) / (tasa - final) / (1 + tasa) ** 10
 
-def examen(r):
-    """Criterios de Berkshire hechos números. Los límites son nuestros. Con 4 años de balances: Buffett miraba muchos más."""
-    x = r.get("anual")
-    if not isinstance(x, list) or len(x) < 4: return None
-    x = pd.DataFrame(x[-4:], columns=["y", "g", "p", "c", "d"]).astype(float); g = x.g; fin = r.sector == "Finanzas"
-    roe = (g / x.p.where(x.p > 0)).dropna(); cr = (g.iloc[-1] / g.iloc[0]) ** (1 / 3) - 1 if g.iloc[0] > 0 and g.iloc[-1] > 0 else np.nan
-    c = [("Ganó dinero los 4 años", (g > 0).all()), ("Rentabilidad de 15% o más en promedio, y nunca bajo 10%", len(roe) == 4 and roe.mean() >= .15 and roe.min() >= .10),
-      ("Sus ganancias crecieron 3% o más al año", cr >= .03)]; o = {}
-    if not fin:
-        d = x.d.iloc[-1]; ca = x.c.dropna()
-        c += [("Podría pagar su deuda con 4 años de ganancias", g.iloc[-1] > 0 and (np.isnan(d) or d <= 4 * g.iloc[-1])),
-          ("Sus ganancias llegan en efectivo", len(ca) == 4 and g.sum() > 0 and ca.sum() >= .7 * g.sum())]
-        base = ca.iloc[-3:].mean() * r.fxr if len(ca) >= 3 else np.nan; m = False
-        if base > 0 and r.marketCap > 0 and r.precio > 0:
-            k = float(np.clip(cr if cr == cr else 0, 0, .08)); por = r.precio / r.marketCap
-            o = {"bajo": valor(base, k / 2, .11) * por, "alto": valor(base, k, .09) * por}; m = r.precio <= o["bajo"]
-        c.append(("Margen de seguridad: cuesta menos que un cálculo prudente de su valor", m))
-    c = [[a, bool(b)] for a, b in c]; return {"n": sum(b for _, b in c), "de": len(c), "c": c, **o}
+MAESTROS = [
+ {"id": "graham", "n": "Benjamin Graham", "e": "Empresas sólidas y baratas", "q": "Maestro de Buffett. Son sus reglas para el inversionista prudente, adaptadas a 4 años de datos (él pedía 10 y 20).",
+  "c": ["Empresa grande: vale 2.000 millones de dólares o más", "Tiene el doble de lo que debe a corto plazo", "Ganó dinero los 4 años", "Paga dividendos", "Sus ganancias crecieron en el período", "Cuesta hasta 15 veces su ganancia promedio de 3 años", "Precio por ganancias por precio sobre patrimonio: hasta 22,5"]},
+ {"id": "buffett", "n": "Warren Buffett", "e": "Negocios excelentes a buen precio", "q": "Berkshire ganó 19,7% al año entre 1965 y 2025, contra 10,5% del S&P 500. Los límites exactos son nuestros.",
+  "c": ["Ganó dinero los 4 años", "Rentabilidad de 15% o más en promedio, y nunca bajo 10%", "Sus ganancias crecieron 3% o más al año", "Podría pagar su deuda con 4 años de ganancias", "Sus ganancias llegan en efectivo", "Margen de seguridad: cuesta menos que un cálculo prudente de su valor"]},
+ {"id": "lynch", "n": "Peter Lynch", "e": "Crecimiento sin pagar de más", "q": "Su fondo Magellan rindió 29,2% al año entre 1977 y 1990. Prefería empresas más pequeñas que las de esta lista.",
+  "c": ["Ganancias creciendo entre 15% y 30% al año", "Precio por ganancias menor que su crecimiento más dividendo", "Deuda de hasta 25% de su patrimonio", "Cuesta menos de 30 veces sus ganancias"]},
+ {"id": "greenblatt", "n": "Joel Greenblatt", "e": "Fórmula mágica: bueno y barato", "q": "Su fórmula ordena toda la bolsa y compra las 20 o 30 primeras. Deja fuera finanzas, servicios básicos y extranjeras.",
+  "c": ["Gana 25% o más sobre el capital que usa", "Está en el 20% más barato según ganancia operativa y valor total"]},
+ {"id": "oneil", "n": "William O'Neil", "e": "Líderes que ya están subiendo", "q": "Autor del método CAN SLIM. Compra fuerza, no gangas: suele chocar con Graham. Él también cortaba rápido las pérdidas.",
+  "c": ["Ganancias del último trimestre: 25% o más", "Ventas del último trimestre: 20% o más", "Ganancias anuales creciendo 25% o más", "Rentabilidad de 17% o más", "Subió más que el 80% de las empresas en un año", "A menos de 15% de su máximo de un año", "El mercado general está en alza"]},
+ {"id": "smith", "n": "Terry Smith", "e": "Comprar calidad y no hacer nada", "q": "Su fondo Fundsmith rindió 13,2% al año desde 2010, contra 12,2% de su índice, pero va atrás desde 2022. Los límites se basan en los promedios de su cartera y en filtros de terceros.",
+  "c": ["Gana 20% o más sobre el capital empleado", "Margen bruto de 40% o más", "Margen operativo de 15% o más", "Convierte en caja el 80% o más de sus ganancias", "Su ganancia cubre 10 veces los intereses", "Deja en caja 3,3% o más de su precio al año"]},
+ {"id": "carlisle", "n": "Tobias Carlisle", "e": "Lo más barato, aunque sea feo", "q": "Autor del múltiplo del comprador. Fue la fórmula con mayor ganancia bruta en el estudio de 1963 a 2022, y también sufrió caídas fuertes.",
+  "c": ["Está en el 10% más barato según ganancia operativa y valor total", "Genera efectivo con su negocio"]},
+ {"id": "piotroski", "n": "Joseph Piotroski", "e": "Barata y mejorando", "q": "Profesor, no gestor. Buscaba empresas baratas por patrimonio cuyas cuentas mejoran.",
+  "c": ["Está en el 20% más barato según su patrimonio", "Cumple 7 o más de sus 9 señales"]}]
+
+def consejo(f, ter):
+    """Veredicto de cada maestro: 1 cumple, 0 no cumple o falta el dato, - no aplica. Aprueba solo con puros unos."""
+    D = pd.DataFrame([x if isinstance(x, dict) else {} for x in f.det], index=f.index, columns=["ebit", "inte", "bru", "ven", "ope", "act", "ac", "pc", "fijo", "td", "efe", "pat", "div"]).astype(float)
+    fin, bas, usa = f.sector.eq("Finanzas"), f.sector.eq("Servicios básicos"), f.pais.eq("Estados Unidos")
+    ev = f.marketCap + (D.td.fillna(0) - D.efe.fillna(0)) * f.fxr; ey = (D.ebit * f.fxr / ev).where(ev > 0)
+    ley, lpb = ey.where(~fin).rank(pct=True), (D["pat"] * f.fxr / f.marketCap).where(D["pat"] > 0).rank(pct=True); lr = f.r12m.rank(pct=True)
+    sal, ext = {}, {}
+    for i, r in f.iterrows():
+        d, x = D.loc[i], r.anual if isinstance(r.anual, list) else []
+        x = pd.DataFrame(x[-4:], columns=["y", "g", "p", "c", "d"]).astype(float); g = x.g; n4 = len(g) == 4; u = g.iloc[-1] if len(g) else np.nan
+        cr = (g.iloc[-1] / g.iloc[0]) ** (1 / 3) - 1 if n4 and g.iloc[0] > 0 and g.iloc[-1] > 0 else np.nan
+        roe = (g / x.p.where(x.p > 0)).dropna(); ca = x.c.dropna(); m = r.marketCap; p3 = m / (g.iloc[-3:].mean() * r.fxr) if len(g) >= 3 and g.iloc[-3:].mean() > 0 else np.nan
+        pb = m / (d["pat"] * r.fxr) if d["pat"] > 0 else np.nan; pe = r.pe; dy = -d["div"] * r.fxr / m * 100 if d["div"] < 0 else 0; F = bool(fin[i]); v = {}
+        N = None   # no aplica
+        v["graham"] = [m >= 2e9, N if F else d.ac >= 2 * d.pc, n4 and (g > 0).all(), d["div"] < 0, n4 and g.iloc[-1] > g.iloc[0], p3 <= 15, pe * pb <= 22.5]
+        base = ca.iloc[-3:].mean() * r.fxr if len(ca) >= 3 else np.nan; mar = False
+        if not F and base > 0 and m > 0 and r.precio > 0:
+            k = float(np.clip(cr if cr == cr else 0, 0, .08)); por = r.precio / m; ext[r.simbolo] = [valor(base, k / 2, .11) * por, valor(base, k, .09) * por]; mar = r.precio <= ext[r.simbolo][0]
+        deu = x.d.iloc[-1] if len(x) else np.nan
+        v["buffett"] = [n4 and (g > 0).all(), len(roe) == 4 and roe.mean() >= .15 and roe.min() >= .10, cr >= .03, N if F else u > 0 and (np.isnan(deu) or deu <= 4 * u), N if F else len(ca) == 4 and g.sum() > 0 and ca.sum() >= .7 * g.sum(), N if F else mar]
+        v["lynch"] = [.15 <= cr <= .30, cr > 0 and pe / (cr * 100 + dy) <= 1, N if F else d["pat"] > 0 and (0 if np.isnan(d.td) else d.td) <= .25 * d["pat"], pe < 30]
+        cap = d.ac - d.pc + d.fijo; neto = cap - max(0, (0 if np.isnan(d.efe) else d.efe))   # el efectivo sobrante no es capital que use el negocio
+        roc = N if F or bas[i] or not usa[i] else (d.ebit > 0 and (neto <= 0 or d.ebit / neto >= .25) and not np.isnan(cap))
+        v["greenblatt"] = [roc, N if roc is N else ley[i] >= .8]
+        v["oneil"] = [r.earningsGrowth >= .25, r.revenueGrowth >= .20, cr >= .25, r.returnOnEquity >= .17, lr[i] >= .8, r.bajomax >= -.15, ter is not None and ter > 0]
+        fcf = x.c.iloc[-1] if len(x) else np.nan
+        cub = d.ebit >= 10 * abs(d.inte) if not np.isnan(d.inte) else d.ebit > 0 and (np.isnan(d.td) or d.td <= d.ebit)
+        v["smith"] = [N] * 6 if F else [d.ebit / (d.act - d.pc) >= .20 if d.act > d.pc else False, d.bru / d.ven >= .40, d.ope / d.ven >= .15, u > 0 and fcf >= .8 * u, cub, fcf * r.fxr / m >= .033]
+        v["carlisle"] = [N, N] if F else [ley[i] >= .9, r.operatingCashflow > 0]
+        v["piotroski"] = [lpb[i] >= .8, N if F else r.fscore >= 7]
+        sal[r.simbolo] = ["".join("-" if q is None else "1" if bool(q) else "0" for q in v[z["id"]]) for z in MAESTROS]
+    return sal, ext
 
 
 # ---------- semáforo ----------
@@ -384,7 +421,7 @@ def main():
     # Termómetro de Faber: índice frente a su promedio de 10 cierres mensuales
     mes = precios["SPY"].dropna().resample("ME").last(); ter = mes.iloc[-1] / mes.iloc[-10:].mean() - 1 if len(mes) >= 10 else None
     emp = [{"s": r.simbolo, "n": r.nombre, "p": r.pais, "sec": r.sector, "x": r.puntaje, "k": [r[k] for k in PESOS],
-      "pr": r.precio, "m": r.currency, "pe": r.pe, "roe": r.roe, "cr": r.crec, "fs": r.fscore if r.sector != "Finanzas" else None, "a": r.r12m, "t": r.r3m, "ok": razones(r), "ojo": riesgos(r), **dict(zip(("z", "c"), semaforo(r, ter))), "bf": examen(r)}
+      "pr": r.precio, "m": r.currency, "pe": r.pe, "roe": r.roe, "cr": r.crec, "fs": r.fscore if r.sector != "Finanzas" else None, "a": r.r12m, "t": r.r3m, "ok": razones(r), "ojo": riesgos(r), **dict(zip(("z", "c"), semaforo(r, ter)))}
       for _, r in t[t.puntaje.notna()].iterrows()]
     if not ej:
         vistas = [e for e in emp if e["p"] == "Estados Unidos"][:20] + [e for e in emp if e["p"] != "Estados Unidos"][:10]
@@ -393,11 +430,14 @@ def main():
     P = precios.ffill()
     mer = [{"n": n, "a": cambio(P[s], 12), "t": cambio(P[s], 3), "c": P[s].dropna().iloc[-1] / P[s].dropna().iloc[-252:].max() - 1}
            for s, n in MERCADOS.items() if s in P and P[s].notna().sum() > 252]
+    co, va = consejo(t, ter)
+    for e in emp:
+        e["co"], e["va"] = co[e["s"]], va.get(e["s"]); e["ap"] = sum("0" not in x and "-" not in x for x in e["co"])
     sen = registrar(emp, precios, AQUI / ("senales_ejemplo.json" if ej else "senales.json"), hoy)
     hi = json.loads((AQUI / "historia.json").read_text()) if (AQUI / "historia.json").exists() else {}
     try: fo = fondos(precios.rename(columns={"SPY": "IVV"}) if ej else None)
     except Exception as x: print("sin fondos", type(x).__name__, x); fo = []
-    d = limpio({"fo": fo, "pru": hi.get("pru"), "bk": hi.get("bk") or json.loads((AQUI / "berkshire.json").read_text()), "sen": sen, "ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
+    d = limpio({"maes": MAESTROS, "fo": fo, "pru": hi.get("pru"), "bk": hi.get("bk") or json.loads((AQUI / "berkshire.json").read_text()), "sen": sen, "ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
       "car": {"inicio": c["inicio"], "hist": c["hist"], "pos": list(c["pos"])}})
     js = json.dumps(d, ensure_ascii=False, allow_nan=False)
     sal = AQUI / ("ejemplo.html" if ej else "index.html")
