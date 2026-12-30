@@ -35,7 +35,7 @@ SECTOR = {"Technology": "Tecnología", "Information Technology": "Tecnología", 
 PESOS = {"valor": .20, "calidad": .24, "solidez": .14, "crecimiento": .12, "magica": .10, "tendencia": .14, "estabilidad": .06}
 CAMPOS = ["trailingPE", "forwardPE", "priceToBook", "returnOnEquity", "returnOnAssets", "operatingMargins", "profitMargins",
  "debtToEquity", "revenueGrowth", "earningsGrowth", "enterpriseToEbitda", "freeCashflow", "operatingCashflow", "marketCap",
- "currentPrice", "currency", "financialCurrency", "sector", "shortName"]
+ "currentPrice", "exchange", "currency", "financialCurrency", "sector", "shortName"]
 EXTRA = ["fscore", "bruta", "activos", "papel", "reparto", "normal", "ult", "anual", "det"]   # salen de los balances anuales
 HISTORIA_REVISADA = True   # números comprobados el 30-12-2026
 VERSION = 5   # si cambia lo que se saca de los balances, se bajan todos de nuevo
@@ -153,7 +153,7 @@ def datos_ejemplo():
           returnOnEquity=.14 + .08*q, returnOnAssets=.07 + .03*q, operatingMargins=.16 + .07*q, profitMargins=.1 + .06*q,
           debtToEquity=abs(r.normal(80, 60)), revenueGrowth=r.normal(.07, .1), earningsGrowth=r.normal(.1, .2),
           enterpriseToEbitda=max(3, r.normal(13, 5)), freeCashflow=r.normal(5, 3)*1e9, operatingCashflow=6e9, marketCap=1e11,
-          currentPrice=p[s][-1], currency="USD", financialCurrency="USD", shortName=x,
+          currentPrice=p[s][-1], currency="USD", financialCurrency="USD", shortName=x, exchange="NYQ",
           fscore=float(np.clip(round(5.5 + 1.5*q + r.normal()), 0, 9)), bruta=max(.02, .3 + .12*q), activos=r.normal(.07, .1), papel=r.normal(-.03, .04), reparto=r.normal(3, 2)*1e9, det=dict(ebit=7e9, inte=3e8, bru=2e10, ven=4e10, ope=7e9, act=5e10, ac=2e10, pc=9e9, fijo=1e10, td=8e9, efe=5e9, pat=2.5e10, div=-1e9), anual=[[2022+j, 5e9*(1.05+.05*q)**j, 2.5e10, 5e9, 8e9] for j in range(4)], ult=5e9, normal=max(.5, r.normal(5, 2))*1e9))
     for m in MERCADOS: p[m] = 100 * np.exp(np.cumsum(r.normal(.0003, .01, 504)))
     return pd.DataFrame(filas), pd.DataFrame(p, index=fechas)
@@ -177,7 +177,7 @@ def cambio(s, meses):
 def puntuar(f, precios):
     f = f.copy()
     for c in CAMPOS:
-        if c not in ("currency", "financialCurrency", "sector", "shortName"): f[c] = f[c].map(num)
+        if c not in ("exchange", "currency", "financialCurrency", "sector", "shortName"): f[c] = f[c].map(num)
     for c in EXTRA:
         if c not in ("anual", "det"): f[c] = f[c].map(num) if c in f else np.nan
     f["sector"] = f["sector"].map(lambda x: SECTOR.get(x, "Otro"))
@@ -417,8 +417,21 @@ def fondos(precios=None):
         if s not in precios or precios[s].notna().sum() < 260: continue
         x = precios[s].dropna(); an = lambda a: (1 + cambio(x, 12 * a)) ** (1 / a) - 1; ca = x / x.cummax() - 1; m = ca.idxmin()
         o.append({"s": s, "n": n, "co": costo.get(s), "a1": an(1), "a5": an(5), "a10": an(10), "ca": ca.min(), "cy": m.year, "de": x.index[0].year,
-          "pr": x.iloc[-1], "hoy": ca.iloc[-1], "s200": x.iloc[-1] / x.iloc[-200:].mean() - 1})
+          "hi": linea(x), "pr": x.iloc[-1], "hoy": ca.iloc[-1], "s200": x.iloc[-1] / x.iloc[-200:].mean() - 1})
     return o
+
+def linea(x):
+    """Recorrido de un año en unos 52 puntos de 0 a 99, con su mínimo y máximo: basta para dibujarlo y pesa poco."""
+    x = x.dropna().iloc[-253:]; mn, mx = float(x.min()), float(x.max()); y = x.iloc[::-5].iloc[::-1]
+    return [mn, mx, [int(round((v - mn) / (mx - mn or 1) * 99)) for v in y]]
+
+BOLSAS = {"NMS": "NASDAQ", "NGM": "NASDAQ", "NCM": "NASDAQ", "NYQ": "NYSE", "PCX": "AMEX", "ASE": "AMEX", "BTS": "CBOE"}   # nombres que usa TradingView
+def mas(r, precios):
+    """Datos extra para la ficha."""
+    d = r["det"] if isinstance(r.get("det"), dict) else {}; an = r["anual"] if isinstance(r.get("anual"), list) else []; fx = r.fxr if r.fxr == r.fxr else None
+    div = -(d.get("div") or 0) * (fx or np.nan) / r.marketCap if r.marketCap > 0 else np.nan
+    return {"b": BOLSAS.get(r.get("exchange")), "hi": linea(precios[r.simbolo]), "mc": r.marketCap, "dv": div, "mg": r.profitMargins, "de": r.debtToEquity if r.sector != "Finanzas" else None, "rg": r.revenueGrowth,
+      "an": [[int(x[0]), x[1]] for x in an[-4:]], "fm": r.financialCurrency if isinstance(r.financialCurrency, str) else None, "ve": d.get("ven")}
 
 def limpio(o):
     if isinstance(o, dict): return {k: limpio(v) for k, v in o.items()}
@@ -441,7 +454,7 @@ def main():
     # Termómetro de Faber: índice frente a su promedio de 10 cierres mensuales
     mes = precios["SPY"].dropna().resample("ME").last(); ter = mes.iloc[-1] / mes.iloc[-10:].mean() - 1 if len(mes) >= 10 else None
     emp = [{"s": r.simbolo, "n": r.nombre, "p": r.pais, "sec": r.sector, "x": r.puntaje, "k": [r[k] for k in PESOS],
-      "pr": r.precio, "m": r.currency, "pe": r.pe, "roe": r.roe, "cr": r.crec, "fs": r.fscore if r.sector != "Finanzas" else None, "a": r.r12m, "t": r.r3m, "lu": r.lugar, "ok": razones(r), "ojo": riesgos(r), **dict(zip(("z", "c"), semaforo(r, ter)))}
+      "pr": r.precio, "m": r.currency, "pe": r.pe, "roe": r.roe, "cr": r.crec, "fs": r.fscore if r.sector != "Finanzas" else None, "a": r.r12m, "t": r.r3m, "lu": r.lugar, "ok": razones(r), "ojo": riesgos(r), **dict(zip(("z", "c"), semaforo(r, ter))), **mas(r, precios)}
       for _, r in t[t.puntaje.notna()].iterrows()]
     if not ej:
         vistas = [e for e in emp if e["p"] == "Estados Unidos"][:20] + [e for e in emp if e["p"] != "Estados Unidos"][:10]
