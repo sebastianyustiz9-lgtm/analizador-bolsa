@@ -1,7 +1,8 @@
 name: Examen Buffett y prueba histórica
 on:
   workflow_dispatch:
-  # En pausa: la SEC rechaza al robot. Al resolverlo, agregar: schedule / cron "23 14 * * 6"
+  schedule:
+    - cron: "23 14 * * 6"   # sábados
 permissions:
   contents: write
 concurrency: analizar

@@ -7,14 +7,15 @@ import numpy as np, pandas as pd
 from analizador import LISTA_EEUU, REPETIDAS, SECTOR, PESOS, pct, prom, limpio, num, valor
 
 AQUI = Path(__file__).parent
-# La SEC pide que cada robot se identifique con un correo de contacto real: va en el secreto SEC_CORREO, nunca en el código
-UA = {"User-Agent": "analizador-bolsa " + os.environ.get("SEC_CORREO", "")}
+# La SEC pide que cada robot diga quién es y cómo contactarlo. Si algún día exige correo: secreto SEC_CORREO, nunca en el código
+UA = {"User-Agent": ("analizador-bolsa (+https://github.com/sebastianyustiz9-lgtm/analizador-bolsa) " + os.environ.get("SEC_CORREO", "")).strip()}
 FLUJO = {"gan": ["NetIncomeLoss", "ProfitLoss", "NetIncomeLossAvailableToCommonStockholdersBasic"],
  "ope": ["NetCashProvidedByUsedInOperatingActivities", "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"],
  "inv": ["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets", "PaymentsToAcquireOtherPropertyPlantAndEquipment"],
  "ven": ["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet", "RevenueFromContractWithCustomerIncludingAssessedTax"],
- "bru": ["GrossProfit"], "acc": ["WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfSharesOutstandingBasic"]}
-SALDO = {"pat": ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"], "act": ["Assets"],
+ "bru": ["GrossProfit"], "cos": ["CostOfRevenue", "CostOfGoodsAndServicesSold", "CostOfGoodsSold"], "ebit": ["OperatingIncomeLoss", "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"],
+ "inte": ["InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt"], "div": ["PaymentsOfDividendsCommonStock", "PaymentsOfDividends"], "acc": ["WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfSharesOutstandingBasic"]}
+SALDO = {"pat": ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"], "act": ["Assets"], "ac": ["AssetsCurrent"], "pc": ["LiabilitiesCurrent"], "fijo": ["PropertyPlantAndEquipmentNet"], "efe": ["CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"], "dc": ["LongTermDebtCurrent", "DebtCurrent"],
  "deu": ["LongTermDebtNoncurrent", "LongTermDebt", "LongTermDebtAndCapitalLeaseObligations"]}
 DIAS = dt.date.fromisoformat
 
@@ -71,6 +72,40 @@ def buffett(s, precio, factor, sector):
     return {**r, "c": [[a, b] for a, b in c], "n": sum(b for _, b in c), "de": len(c)}
 
 
+# ---------- maestros en el pasado ----------
+def maestros(s, cap, sec, precio, fac):
+    """Lo que cada maestro habría visto ese día. g_, b_, l_, s_ cuentan criterios cumplidos."""
+    z = lambda k, i=-1: u(s, k, i); g = s["gan"].iloc[-10:]; n = len(g); fin, bas = sec == "Finanzas", sec == "Servicios básicos"
+    vac = pd.Series(dtype=float); pat, act = z("pat"), z("act"); ult = g.iloc[-1]; p3 = cap / g.iloc[-3:].mean() if n >= 3 and g.iloc[-3:].mean() > 0 else np.nan
+    pe = cap / ult if ult > 0 else np.nan; pb = cap / pat if pat > 0 else np.nan; td = np.nan_to_num(z("deu")) + np.nan_to_num(z("dc")); efe = np.nan_to_num(z("efe"))
+    cr = (g.iloc[-1] / g.iloc[-4]) ** (1/3) - 1 if n >= 4 and g.iloc[-4] > 0 and ult > 0 else np.nan; div = np.nan_to_num(z("div")); dy = div / cap * 100
+    roe = (g / s.get("pat", vac).reindex(g.index).where(lambda x: x > 0)).dropna(); f = (s.get("ope", vac).reindex(g.index) - s.get("inv", vac).reindex(g.index).fillna(0)).dropna()
+    eb, bru = z("ebit"), z("bru") if z("bru") == z("bru") else z("ven") - z("cos"); ev = cap + td - efe; o = {}
+    o["g_"] = sum(map(bool, [fin or z("ac") >= 2 * z("pc"), n >= 5 and (g > 0).all(), div > 0, n >= 5 and ult > g.iloc[0], p3 <= 15, pe * pb <= 22.5]))
+    cb = (g.iloc[-3:].mean() / g.iloc[:3].mean()) ** (1 / max(n - 3, 1)) - 1 if n >= 5 and g.iloc[:3].mean() > 0 and g.iloc[-3:].mean() > 0 else np.nan
+    base = f.iloc[-3:].mean() if len(f) >= 3 else np.nan; mar = base > 0 and cap > 0 and cap <= valor(base, float(np.clip(cb if cb == cb else 0, 0, .08)) / 2, .11)
+    o["b_"] = np.nan if fin or n < 5 else sum(map(bool, [(g > 0).all(), len(roe) >= 5 and roe.mean() >= .15 and (roe < .10).sum() <= 2, cb >= .03, ult > 0 and td <= 4 * ult, len(f) >= 5 and f.sum() >= .7 * g.sum() > 0, mar]))
+    o["l_"] = sum(map(bool, [.15 <= cr <= .30, cr > 0 and pe / (cr * 100 + dy) <= 1, not fin and pat > 0 and td <= .25 * pat, pe < 30]))
+    fc = f.iloc[-1] if len(f) else np.nan; it = z("inte")
+    o["s_"] = np.nan if fin else sum(map(bool, [act > z("pc") and eb / (act - z("pc")) >= .2, bru / z("ven") >= .4, eb / z("ven") >= .15, ult > 0 and fc >= .8 * ult, eb >= 10 * abs(it) if it == it else eb > td, fc / cap >= .033]))
+    ne = z("ac") - z("pc") + z("fijo") - efe
+    o["ey"] = np.nan if fin or not ev > 0 else eb / ev; o["roc"] = np.nan if fin or bas or not ne == ne else (9.0 if ne <= 0 and eb > 0 else min(eb / ne, 9.0) if ne > 0 else np.nan)
+    q = lambda a, b, i: z(a, i) / z(b, i) if z(b, i) else np.nan
+    sen = [ult / act > 0, z("ope") > 0, q("gan", "act", -1) > q("gan", "act", -2), z("ope") > ult, np.nan_to_num(q("deu", "act", -1)) <= np.nan_to_num(q("deu", "act", -2)), q("ac", "pc", -1) > q("ac", "pc", -2),
+      z("acc") <= z("acc", -2) * 1.005, q("bru", "ven", -1) > q("bru", "ven", -2), q("ven", "act", -1) > q("ven", "act", -2)]
+    o["fs"] = np.nan if fin else sum(map(bool, sen)); o["o_"] = sum(map(bool, [cr >= .25, pat > 0 and ult / pat >= .17])); return o
+
+NOMBRES = {"graham": "Benjamin Graham", "buffett": "Warren Buffett", "lynch": "Peter Lynch", "greenblatt": "Joel Greenblatt", "oneil": "William O'Neil", "smith": "Terry Smith", "carlisle": "Tobias Carlisle", "piotroski": "Joseph Piotroski"}
+def elegir(f, n=20):
+    """Las 20 empresas que cada maestro habría preferido ese día. Los empates se resuelven por la más barata."""
+    b = pct(f.nor).fillna(0) / 1000; k = {}
+    k["graham"], k["buffett"], k["lynch"], k["smith"] = f.g_ + b, f.b_ + b, f.l_ + b, f.s_ + b
+    k["greenblatt"] = pct(f.ey) + pct(f.roc); k["carlisle"] = f.ey
+    k["oneil"] = f.o_ + (f.rs.rank(pct=True) >= .8) + (f.mx >= -.15) + f.rs.rank(pct=True) / 10
+    k["piotroski"] = f.fs.where((f.pb > 0) & (f.pb.rank(pct=True) >= .8)) + b
+    return {m: list(f.loc[v.dropna().sort_values(ascending=False).index[:n], "t"]) for m, v in k.items()}
+
+
 # ---------- prueba histórica ----------
 def foto(tablas, meta, cierre, ajus, cortes, T):
     """Mide a todas las empresas en la fecha T con lo que se sabía ese día."""
@@ -85,7 +120,8 @@ def foto(tablas, meta, cierre, ajus, cortes, T):
         fac = float(cor[cor.index > pd.Timestamp(pub)].prod()) if len(cor) and isinstance(pub, str) else 1.0
         cap = p.iloc[-1] * u(s, "acc") * fac; ac, g = u(s, "act"), u(s, "gan"); pa = u(s, "pat"); cr = lambda k: u(s, k) / abs(u(s, k, -2)) - np.sign(u(s, k, -2)) if u(s, k, -2) else np.nan
         cap = cap if cap > 1e9 else np.nan                       # un valor de mercado absurdo delata un dato malo
-        f.append(dict(t=t, sec=meta[t][0], pe=g/cap, pb=pa/cap, fcf=(u(s, "ope") - np.nan_to_num(u(s, "inv")))/cap, nor=s["gan"].iloc[-4:].mean()/cap,
+        ma = maestros(s, cap, meta[t][0], p.iloc[-1], fac)
+        f.append(dict(**ma, rs=a.iloc[-1]/a.iloc[-253]-1, mx=a.iloc[-1]/a.iloc[-252:].max()-1, t=t, sec=meta[t][0], pe=g/cap, pb=pa/cap, fcf=(u(s, "ope") - np.nan_to_num(u(s, "inv")))/cap, nor=s["gan"].iloc[-4:].mean()/cap,
           roe=g/pa if pa > 0 else np.nan, roa=g/ac, bru=u(s, "bru")/ac, deu=u(s, "deu")/ac, dv=cr("ven"), dg=np.clip(cr("gan"), -1, 1),
           droa=g/ac - u(s, "gan", -2)/u(s, "act", -2), pap=(g - u(s, "ope"))/ac, dac=cr("act"), mom=a.iloc[-22]/a.iloc[-253]-1,
           s200=a.iloc[-1]/a.iloc[-200:].mean()-1, vol=a.pct_change().iloc[-252:].std(), cai=(a.iloc[-504:]/a.iloc[-504:].cummax()-1).min()))
@@ -102,7 +138,7 @@ def foto(tablas, meta, cierre, ajus, cortes, T):
 
 def prueba(tablas, meta, cierre, ajus, cortes, spy, hoy, n=20, costo=.001):
     fin_mes = lambda y: spy.loc[:f"{y}-06-30"].index[-1]
-    años, antes, r = range(2012, hoy.year + (hoy.month > 6) ), set(), []
+    años, antes, r, prev = range(2012, hoy.year + (hoy.month > 6)), set(), [], {}
     for y in años:
         T0 = fin_mes(y)
         if pd.Timestamp(f"{y+1}-06-30") > spy.index[-1]: break
@@ -116,24 +152,42 @@ def prueba(tablas, meta, cierre, ajus, cortes, spy, hoy, n=20, costo=.001):
             if sec.get(z.sec, 0) < 5: top.append(z.t); sec[z.sec] = sec.get(z.sec, 0) + 1
             if len(top) == n: break
         cam = len(set(top) - antes) / n; antes = set(top); q = f[f.t.isin(top)]
-        r.append({"y": y + 1, "m": q.r.mean() - 2 * costo * cam, "u": f.r.mean(), "s": spy[T1] / spy[T0] - 1, "peor": f.tail(n).r.mean(), "emp": len(f)})
-        print(y + 1, {k: round(v, 3) for k, v in r[-1].items()})
+        ms = {}
+        for m, l in elegir(f, n).items():
+            if len(l) < 10: continue
+            ms[m] = f[f.t.isin(l)].r.mean() - 2 * costo * len(set(l) - prev.get(m, set())) / len(l); prev[m] = set(l)
+        r.append({"ma": ms, "y": y + 1, "m": q.r.mean() - 2 * costo * cam, "u": f.r.mean(), "s": spy[T1] / spy[T0] - 1, "peor": f.tail(n).r.mean(), "emp": len(f)})
+        print(y + 1, {k: round(v, 3) for k, v in r[-1].items() if k != "ma"}, {k: round(v, 3) for k, v in ms.items()})
     return r
 
 
-def berkshire():
+GRANDES = {"1067983": "Berkshire Hathaway", "1336528": "Bill Ackman", "1536411": "Stanley Druckenmiller", "1656456": "David Tepper", "1061768": "Seth Klarman", "1647251": "Chris Hohn", "1709323": "Li Lu", "1569205": "Terry Smith", "1040273": "Daniel Loeb", "1112520": "Chuck Akre"}
+def norm(n):
+    n = re.sub(r"[^A-Z0-9 ]", "", n.upper().replace("&", " ").replace("-", " ").replace("/", " "))
+    return " ".join(w for w in n.split() if w not in {"INC", "CORP", "CORPORATION", "CO", "COMPANY", "COS", "LTD", "PLC", "THE", "SA", "NV", "AG", "LLC", "LP", "HLDGS", "HLDG", "HOLDINGS", "HOLDING", "GROUP", "GRP", "NEW", "DEL", "DE", "CL", "A", "B", "C", "COM", "CLASS", "INTL", "INTERNATIONAL", "ADR", "SPONSORED", "LIMITED", "MD", "OHIO"})
+def grandes():
+    """Lo que declararon tener al cierre del último trimestre. Sin opciones, ventas en corto ni bolsas de otros países."""
     import requests
-    b = requests.get("https://data.sec.gov/submissions/CIK0001067983.json", headers=UA, timeout=30).json()["filings"]["recent"]
-    i = next(i for i, x in enumerate(b["form"]) if x == "13F-HR"); dirr = f"https://www.sec.gov/Archives/edgar/data/1067983/{b['accessionNumber'][i].replace('-', '')}"
-    arch = [x["name"] for x in requests.get(dirr + "/index.json", headers=UA, timeout=30).json()["directory"]["item"] if x["name"].endswith(".xml") and "primary" not in x["name"]]
-    x = ET.fromstring(re.sub(rb'\sxmlns(:\w+)?="[^"]+"|(?<=<)\w+:|(?<=</)\w+:|\s\w+:schemaLocation="[^"]+"', b"", requests.get(f"{dirr}/{arch[0]}", headers=UA, timeout=30).content)); s = {}
-    for z in x.iter("infoTable"): s[z.findtext("nameOfIssuer").strip().title()] = s.get(z.findtext("nameOfIssuer").strip().title(), 0) + float(z.findtext("value"))
-    tot = sum(s.values()); return {"fecha": b["reportDate"][i], "n": len(s), "top": [[k, v / tot] for k, v in sorted(s.items(), key=lambda q: -q[1])[:10]]}
+    pide = lambda x: (time.sleep(.2), requests.get(x, headers=UA, timeout=40))[1]; o = []
+    tick = {}
+    for v in pide("https://www.sec.gov/files/company_tickers.json").json().values(): tick.setdefault(norm(v["title"]), v["ticker"])
+    for cik, quien in GRANDES.items():
+        try:
+            j = pide(f"https://data.sec.gov/submissions/CIK{int(cik):010d}.json").json(); b = j["filings"]["recent"]
+            i = next(i for i, x in enumerate(b["form"]) if x == "13F-HR"); base = f"https://www.sec.gov/Archives/edgar/data/{cik}/{b['accessionNumber'][i].replace('-', '')}"
+            a = [x["name"] for x in pide(base + "/index.json").json()["directory"]["item"] if x["name"].lower().endswith(".xml") and "primary" not in x["name"].lower()]
+            x = ET.fromstring(re.sub(rb'\sxmlns(:\w+)?="[^"]+"|(?<=<)\w+:|(?<=</)\w+:|\s\w+:schemaLocation="[^"]+"', b"", pide(f"{base}/{a[0]}").content)); s = {}
+            for z in x.iter("infoTable"):
+                if z.findtext("putCall"): continue
+                n = z.findtext("nameOfIssuer").strip(); s[n] = s.get(n, 0) + float(z.findtext("value"))
+            tot = sum(s.values()); o.append({"q": quien, "firma": j["name"], "f": b["reportDate"][i], "n": len(s), "top": [[k.title(), v / tot, tick.get(norm(k))] for k, v in sorted(s.items(), key=lambda q: -q[1])[:25]]})
+            print("13F", quien, "|", j["name"], b["reportDate"][i], len(s), [(k[2], round(k[1], 3)) for k in o[-1]["top"][:5]])
+        except Exception as e: print("sin 13F", quien, type(e).__name__, str(e)[:100])
+    return o
 
 
 def main():
     import requests, yfinance as yf
-    if not UA["User-Agent"].count("@"): sys.exit("Falta el correo de contacto que pide la SEC.")
     t = pd.read_csv(io.StringIO(requests.get(LISTA_EEUU, timeout=30).text)); t = t[~t.Symbol.isin(REPETIDAS)]
     t["s"] = t.Symbol.str.replace(".", "-"); meta = {s: (SECTOR.get(g, "Otro"), d if isinstance(d, str) else "1900-01-01") for s, g, d in zip(t.s, t["GICS Sector"], t["Date added"])}
     tablas = {}
@@ -166,10 +220,10 @@ def main():
         except Exception as e: print("examen", s, type(e).__name__, e); continue
         if b: ex[s] = b
     r = prueba(tablas, meta, cie, aju, cor, spy, hoy)
-    try: bk = berkshire()
-    except Exception as e: print("sin Berkshire", type(e).__name__, e); bk = None
-    print("exámenes", len(ex), "Berkshire", bk and bk["fecha"])
+    try: gr = grandes()
+    except Exception as e: print("sin grandes", type(e).__name__, e); gr = []
+    print("exámenes", len(ex), "grandes", len(gr))
     if len(ex) < 200 or len(r) < 8: sys.exit("Muy pocos datos: queda la versión anterior.")
-    (AQUI / "historia.json").write_text(json.dumps(limpio({"fecha": str(hoy), "ex": ex, "pru": r, "bk": bk}), ensure_ascii=False))
+    (AQUI / "historia.json").write_text(json.dumps(limpio({"fecha": str(hoy), "ex": ex, "pru": r, "gr": gr}), ensure_ascii=False))
 
 if __name__ == "__main__": main()
