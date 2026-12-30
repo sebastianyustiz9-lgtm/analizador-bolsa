@@ -37,7 +37,7 @@ CAMPOS = ["trailingPE", "forwardPE", "priceToBook", "returnOnEquity", "returnOnA
  "debtToEquity", "revenueGrowth", "earningsGrowth", "enterpriseToEbitda", "freeCashflow", "operatingCashflow", "marketCap",
  "currentPrice", "currency", "financialCurrency", "sector", "shortName"]
 EXTRA = ["fscore", "bruta", "activos", "papel", "reparto", "normal", "ult", "anual", "det"]   # salen de los balances anuales
-HISTORIA_REVISADA = False   # la prueba histórica no se muestra hasta comprobar sus números
+HISTORIA_REVISADA = True   # números comprobados el 30-12-2026
 VERSION = 5   # si cambia lo que se saca de los balances, se bajan todos de nuevo
 REPETIDAS = {"GOOG", "FOX", "NWS"}   # segunda clase de acción de la misma empresa
 COMISION, INICIAL, N = .001, 10000.0, 10
