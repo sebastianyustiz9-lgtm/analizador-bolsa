@@ -312,6 +312,27 @@ def cartera(top, precios, ruta, hoy):
     ruta.write_text(json.dumps(c, ensure_ascii=False)); return c
 
 
+# ---------- fondos ----------
+FONDOS = {"IVV": "Copia el S&P 500", "VOO": "Copia el S&P 500", "SPY": "Copia el S&P 500", "QQQ": "100 grandes del Nasdaq, casi todo tecnología",
+ "VTI": "Toda la bolsa de Estados Unidos", "SCHD": "Empresas de Estados Unidos que pagan dividendos", "VXUS": "Todo el mundo menos Estados Unidos", "VT": "Todo el mundo"}
+def fondos(precios=None):
+    costo = {}
+    if precios is None:
+        import yfinance as yf
+        precios = yf.download(list(FONDOS), period="max", auto_adjust=True, progress=False)["Close"]
+        ny = dt.datetime.now(ZoneInfo("America/New_York"))
+        if (ny.hour, ny.minute) < (16, 15): precios = precios[precios.index.date < ny.date()]
+        for s in FONDOS:
+            try: costo[s] = num((yf.Ticker(s).info or {}).get("netExpenseRatio"))
+            except Exception as e: print("sin costo", s, type(e).__name__)
+    o = []
+    for s, n in FONDOS.items():
+        if s not in precios or precios[s].notna().sum() < 260: continue
+        x = precios[s].dropna(); an = lambda a: (1 + cambio(x, 12 * a)) ** (1 / a) - 1; ca = x / x.cummax() - 1; m = ca.idxmin()
+        o.append({"s": s, "n": n, "co": costo.get(s), "a1": an(1), "a5": an(5), "a10": an(10), "ca": ca.min(), "cy": m.year, "de": x.index[0].year,
+          "hoy": ca.iloc[-1], "s200": x.iloc[-1] / x.iloc[-200:].mean() - 1})
+    return o
+
 def limpio(o):
     if isinstance(o, dict): return {k: limpio(v) for k, v in o.items()}
     if isinstance(o, list): return [limpio(v) for v in o]
@@ -343,7 +364,13 @@ def main():
     mer = [{"n": n, "a": cambio(P[s], 12), "t": cambio(P[s], 3), "c": P[s].dropna().iloc[-1] / P[s].dropna().iloc[-252:].max() - 1}
            for s, n in MERCADOS.items() if s in P and P[s].notna().sum() > 252]
     sen = registrar(emp, precios, AQUI / ("senales_ejemplo.json" if ej else "senales.json"), hoy)
-    d = limpio({"sen": sen, "ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
+    hi = json.loads((AQUI / "historia.json").read_text()) if (AQUI / "historia.json").exists() else {}
+    for e in emp:
+        b = hi.get("ex", {}).get(e["s"])
+        if b: e["bf"] = {k: b.get(k) for k in ("n", "de", "c", "bajo", "alto", "años")}
+    try: fo = fondos(precios.rename(columns={"SPY": "IVV"}) if ej else None)
+    except Exception as x: print("sin fondos", type(x).__name__, x); fo = []
+    d = limpio({"fo": fo, "pru": hi.get("pru"), "bk": hi.get("bk"), "sen": sen, "ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
       "car": {"inicio": c["inicio"], "hist": c["hist"], "pos": list(c["pos"])}})
     js = json.dumps(d, ensure_ascii=False, allow_nan=False)
     sal = AQUI / ("ejemplo.html" if ej else "index.html")
