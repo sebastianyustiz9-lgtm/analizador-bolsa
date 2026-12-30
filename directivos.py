@@ -1,4 +1,4 @@
-"""Compras de acciones hechas por directivos con su dinero (Formulario 4 de la SEC), últimos 90 días.
+"""Compras de acciones hechas por directivos, o por fondos que manejan (Formulario 4 de la SEC), últimos 90 días.
 Guarda lo ya leído en directivos.json: la primera vez demora; luego solo lee lo nuevo."""
 import io, json, os, sys, time, datetime as dt
 import xml.etree.ElementTree as ET

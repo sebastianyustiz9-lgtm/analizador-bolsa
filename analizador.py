@@ -441,6 +441,9 @@ def compras(emp, ruta):
     c = json.loads(ruta.read_text())["c"] if ruta.exists() else {}
     for e in emp:
         l = [x for x in c.get(e["s"], []) if x[3] >= 10000] if e["p"] == "Estados Unidos" else []
+        vis = {}   # la misma compra informada por dos personas se cuenta una vez
+        for x in l: vis.setdefault((x[0], x[3], x[4]), x[1])
+        l = [x for x in l if vis[(x[0], x[3], x[4])] == x[1]]
         e["di"] = [len({x[1] for x in l}), sum(x[3] for x in l), sorted(l, key=lambda x: -x[3])[:4]] if l else None
 
 def carteras(gr, emp):
