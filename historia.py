@@ -7,6 +7,7 @@ import numpy as np, pandas as pd
 from analizador import LISTA_EEUU, REPETIDAS, SECTOR, PESOS, pct, prom, limpio, num, valor
 
 AQUI = Path(__file__).parent
+np.seterr(all="ignore")   # dividir por cero da infinito o vacío, no detiene la prueba
 # La SEC pide que cada robot diga quién es y cómo contactarlo. El correo va en el secreto SEC_CORREO, nunca en el código
 UA = {"User-Agent": "analizador-bolsa " + os.environ.get("SEC_CORREO", "")}
 FLUJO = {"gan": ["NetIncomeLoss", "ProfitLoss", "NetIncomeLossAvailableToCommonStockholdersBasic"],
@@ -45,7 +46,7 @@ def hasta(t, fecha):
 def u(s, k, i=-1):
     """Valor del año i contando desde el último año con ganancias, no desde el último dato que exista."""
     g = s.get("gan"); x = s.get(k)
-    return float(x.get(g.index[i], np.nan)) if g is not None and x is not None and len(g) >= abs(i) else np.nan
+    return np.float64(x.get(g.index[i], np.nan)) if g is not None and x is not None and len(g) >= abs(i) else np.nan
 
 
 # ---------- examen Buffett ----------
@@ -76,7 +77,7 @@ def buffett(s, precio, factor, sector):
 def maestros(s, cap, sec, precio, fac):
     """Lo que cada maestro habría visto ese día. g_, b_, l_, s_ cuentan criterios cumplidos."""
     z = lambda k, i=-1: u(s, k, i); g = s["gan"].iloc[-10:]; n = len(g); fin, bas = sec == "Finanzas", sec == "Servicios básicos"
-    vac = pd.Series(dtype=float); pat, act = z("pat"), z("act"); ult = g.iloc[-1]; p3 = cap / g.iloc[-3:].mean() if n >= 3 and g.iloc[-3:].mean() > 0 else np.nan
+    vac = pd.Series(dtype=float); pat, act = z("pat"), z("act"); ult = np.float64(g.iloc[-1]); cap = np.float64(cap); p3 = cap / g.iloc[-3:].mean() if n >= 3 and g.iloc[-3:].mean() > 0 else np.nan
     pe = cap / ult if ult > 0 else np.nan; pb = cap / pat if pat > 0 else np.nan; td = np.nan_to_num(z("deu")) + np.nan_to_num(z("dc")); efe = np.nan_to_num(z("efe"))
     cr = (g.iloc[-1] / g.iloc[-4]) ** (1/3) - 1 if n >= 4 and g.iloc[-4] > 0 and ult > 0 else np.nan; div = np.nan_to_num(z("div")); dy = div / cap * 100
     roe = (g / s.get("pat", vac).reindex(g.index).where(lambda x: x > 0)).dropna(); f = (s.get("ope", vac).reindex(g.index) - s.get("inv", vac).reindex(g.index).fillna(0)).dropna()
