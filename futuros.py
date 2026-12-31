@@ -15,7 +15,20 @@ M = {"SP": ("S&P 500", "Bolsa", "ES=F", "SPY", "13874A", "NES", .5), "NQ": ("Nas
  "EU": ("Euro", "Monedas", "6E=F", "FXE", "099741", "M6E", 12500), "YE": ("Yen", "Monedas", "6J=F", "FXY", "097741", "MJY", 1250000),
  "LI": ("Libra", "Monedas", "6B=F", "FXB", "096742", "M6B", 6250), "AU": ("Dólar australiano", "Monedas", "6A=F", "FXA", "232741", "M6A", 10000),
  "B1": ("Bono de EE. UU. a 10 años", "Bonos", "ZN=F", "IEF", "043602", "ZN", 1000), "B3": ("Bono de EE. UU. a 30 años", "Bonos", "ZB=F", "TLT", "020601", "ZB", 1000),
- "BT": ("Bitcoin", "Cripto", "BTC=F", "BTC-USD", "133741", "MBT", .1)}
+ "BT": ("Bitcoin", "Cripto", "BTC-USD", "BTC-USD", "133741", "nano", .01), "ET": ("Ether", "Cripto", "ETH-USD", "ETH-USD", "146021", "MET", .1),
+ "SL": ("Solana", "Cripto", "SOL-USD", "SOL-USD", "177741", "MSL", 25), "XR": ("XRP", "Cripto", "XRP-USD", "XRP-USD", "176740", "MXP", 2500),
+ "PT": ("Platino", "Metales", "PL=F", "PPLT", "076651", "PL", 50), "PD": ("Paladio", "Metales", "PA=F", "PALL", "075651", "PA", 100),
+ "BR": ("Petróleo Brent", "Energía", "BZ=F", "BNO", None, "BZ", 1000), "GA": ("Gasolina", "Energía", "RB=F", "UGA", "111659", "RB", 42000), "DI": ("Diésel", "Energía", "HO=F", "HO=F", "022651", "HO", 42000),
+ "AZ": ("Azúcar", "Alimentos", "SB=F", "CANE", "080732", "SB", 1120), "CA": ("Café", "Alimentos", "KC=F", "KC=F", "083731", "KC", 375), "CC": ("Cacao", "Alimentos", "CC=F", "CC=F", "073732", "CC", 10),
+ "AL": ("Algodón", "Alimentos", "CT=F", "CT=F", "033661", "CT", 500), "GV": ("Ganado vacuno", "Alimentos", "LE=F", "LE=F", "057642", "LE", 400), "CE": ("Cerdo", "Alimentos", "HE=F", "HE=F", "054642", "HE", 400),
+ "FS": ("Franco suizo", "Monedas", "6S=F", "FXF", "092741", "MSF", 12500), "DC": ("Dólar canadiense", "Monedas", "6C=F", "FXC", "090741", "MCD", 10000), "PM": ("Peso mexicano", "Monedas", "6M=F", "6M=F", "095741", "6M", 500000),
+ "NK": ("Nikkei de Japón", "Bolsa", "NKD=F", "NKD=F", "240741", "NKD", 5), "B2": ("Bono de EE. UU. a 2 años", "Bonos", "ZT=F", "SHY", "042601", "ZT", 2000), "B5": ("Bono de EE. UU. a 5 años", "Bonos", "ZF=F", "IEI", "044601", "ZF", 1000)}
+CRIPTO = [k for k, x in M.items() if x[1] == "Cripto"]
+SUELTOS = [k for k, x in M.items() if x[3].endswith("=F")]   # sin fondo que los siga: el cambio de contrato puede ensuciar la señal; no entran en la prueba
+
+def liquidado(d, dias=30, veces=(2, 5, 10, 20, 50)):
+    """De cada compra hecha al cierre de un día, qué parte habría sido liquidada en los días siguientes. Sin contar comisiones ni el margen mínimo, que la adelantan."""
+    c = d.Close.values; L = d.Low.values; m = np.array([L[i+1:i+1+dias].min() / c[i] - 1 for i in range(len(c) - dias)]); return {str(v): float((m <= -1 / v).mean()) for v in veces}
 
 def tortuga(h, l, c, ent=55, sal=20):
     """Sistema 2 de las Tortugas: entra al romper 55 días, sale al romper 20 en contra o a 2N de la entrada. Una sola unidad, al cierre."""
@@ -84,6 +97,7 @@ def cftc():
     import requests
     o = {}; desde = (dt.date.today() - dt.timedelta(days=1130)).isoformat()
     for k, x in M.items():
+        if not x[4]: continue
         try:
             q = requests.get("https://publicreporting.cftc.gov/resource/6dca-aqww.json", timeout=40, params={"$where": f"cftc_contract_market_code='{x[4]}' and report_date_as_yyyy_mm_dd > '{desde}'", "$order": "report_date_as_yyyy_mm_dd", "$limit": 400})
             f = q.json(); n = [(float(z["noncomm_positions_long_all"]) - float(z["noncomm_positions_short_all"])) / float(z["open_interest_all"]) for z in f]
@@ -96,15 +110,19 @@ def cftc():
 def main():
     import yfinance as yf
     from zoneinfo import ZoneInfo
-    hoy = dt.datetime.now(ZoneInfo("America/New_York")); D = {}
+    hoy = dt.datetime.now(ZoneInfo("America/New_York")); D, LQ = {}, {}
     for k, x in M.items():
-        for t, aj in ((x[3], True), (x[2], False)):
+        for t, aj in dict([(x[2], False), (x[3], True)]).items():
             for _ in range(3):
                 d = yf.download(t, start="2004-01-01", auto_adjust=aj, progress=False, multi_level_index=False)
                 if len(d): break
                 time.sleep(5)
             d = d[["High", "Low", "Close"]].dropna(); d = d[d.Close > 0]
             if len(d) and d.index[-1].date() == hoy.date() and hoy.hour * 60 + hoy.minute < 975: d = d.iloc[:-1]
+            if t.endswith("-USD"):   # las criptos no cierran: se usa el día UTC completo, y solo lunes a viernes para que 252 días sean un año
+                d = d[d.index.date < dt.datetime.now(dt.timezone.utc).date()]
+                if k in ("BT", "ET"): LQ[k] = liquidado(d[d.index >= "2018-01-01"])
+                d = d[d.index.dayofweek < 5]
             D[t] = d
     S, F, O = {}, {}, []; C = cftc()
     for k, x in M.items():
@@ -115,11 +133,13 @@ def main():
           "a": float(c.iloc[-1] / c.iloc[-253] - 1), "s": [int(s.doce), int(s.tortuga), int(s.medias)], "z": "v" if v == 3 else "r" if v == -3 else "a", "cf": C.get(k), "f": str(d.index[-1].date()), "h": [round(float(z), 4) for z in c.iloc[-252::5]]})
         print(k, x[0], "precio", round(pf, 4), "contrato", round(val), "día", round(O[-1]["dia"], 1), "12m", round(O[-1]["a"], 3), O[-1]["s"], O[-1]["f"])
     rf = yf.download("^IRX", start="2004-01-01", auto_adjust=False, progress=False, multi_level_index=False)["Close"]
-    P = {k: v for k, v in F.items() if k != "BT"}; pr = prueba(P, S, rf); print(json.dumps(limpio({k: v for k, v in pr.items() if k != "r"}))); [print(k, {a: b for a, b in v.items()}) for k, v in pr["r"].items()]
+    P = {k: v for k, v in F.items() if k not in CRIPTO + SUELTOS}; pr = prueba(P, S, rf); print(json.dumps(limpio({k: v for k, v in pr.items() if k != "r"}))); [print(k, {a: b for a, b in v.items()}) for k, v in pr["r"].items()]
     E = {k: senal(F[k], S[k]) for k in F}; pr["senal"] = prueba_senal(P, E, rf, pr["desde"]); pr["chica"] = prueba_senal(P, E, rf, pr["desde"], riesgo=.25)
     for q, w in (("señal 1%", pr["senal"]), ("señal 0,25%", pr["chica"]), ("señal 1% costo alto", prueba_senal(P, E, rf, pr["desde"], .001)), ("señal 0,25% costo alto", prueba_senal(P, E, rf, pr["desde"], .001, .25)), ("señal 1% sin costo", prueba_senal(P, E, rf, pr["desde"], 0))): print(q, {k: round(v, 3) for k, v in w.items() if k not in ("y", "mit")}, w["mit"])
     for x in O:
-        z = E[x["k"]][2]; x["se"] = {**z, **{c: z[c] * x["p"] for c in ("sube", "baja", "e", "sal") if c in z}}; print("hoy", x["n"], x["se"])
-    if len(O) < 15: sys.exit("Pocos mercados")
-    (AQUI / "futuros.json").write_text(json.dumps(limpio({"f": max(x["f"] for x in O if x["k"] != "BT"), "m": O, "pr": pr}), ensure_ascii=False))
+        z = E[x["k"]][2]; x["se"] = {**z, **{c: z[c] * x["p"] for c in ("sube", "baja", "e", "sal") if c in z}}; g = [w[4] for w in E[x["k"]][1]]; x["su"] = x["k"] in SUELTOS
+        x["hi"] = None if x["su"] or len(g) < 10 else [len(g), float(np.mean([w > 0 for w in g])), float(np.mean(g)), int(F[x["k"]].index[252].year)]; print("hoy", x["n"], x["se"]["p"], x["se"]["f"], "historial", x["hi"])
+    pr["liq"] = LQ; print("liquidado", LQ)
+    if len(O) < 25: sys.exit("Pocos mercados")
+    (AQUI / "futuros.json").write_text(json.dumps(limpio({"f": max(x["f"] for x in O if x["k"] not in CRIPTO), "m": O, "pr": pr}), ensure_ascii=False))
 if __name__ == "__main__": main()
