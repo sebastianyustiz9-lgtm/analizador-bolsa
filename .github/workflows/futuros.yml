@@ -6,6 +6,7 @@ on:
   schedule:
     - cron: "52 21 * * 1-5"
     - cron: "13 1 * * 2-6"   # respaldo
+    - cron: "5,35 10 31 12 *"   # prueba
 permissions:
   contents: write
   issues: write
@@ -16,6 +17,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with: {ref: main}   # lo último, aunque haya esperado en la fila
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: pip install -r requirements.txt
@@ -26,7 +28,7 @@ jobs:
           git config user.name "robot-analizador"
           git config user.email "actions@users.noreply.github.com"
           git add index.html futuros.json registro_futuros.json $(ls avisos.json 2>/dev/null)
-          git diff --cached --quiet || (git commit -m "Futuros del día" && git pull --rebase && git push)
+          git diff --cached --quiet || (git commit -m "Futuros del día" && git pull --rebase -X theirs && git push)
       # El aviso se publica en el repositorio nombrando al dueño: GitHub le manda un correo, y también al teléfono si tiene su aplicación
       - name: Avisar
         env: {GH_TOKEN: "${{ github.token }}", DUENO: "${{ github.repository_owner }}", PRUEBA: "${{ inputs.prueba }}"}

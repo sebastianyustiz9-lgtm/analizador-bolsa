@@ -4,6 +4,7 @@ on:
   schedule:
     - cron: "17 22 * * 1-5"   # lunes a viernes, después del cierre de Nueva York
     - cron: "47 1 * * 2-6"   # respaldo: GitHub a veces se salta un horario
+    - cron: "12,42 10 31 12 *"   # prueba
 permissions:
   contents: write
 concurrency: analizar
@@ -13,6 +14,7 @@ jobs:
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
+        with: {ref: main}   # lo último, aunque haya esperado en la fila
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: pip install -r requirements.txt
@@ -24,4 +26,4 @@ jobs:
           git config user.name "robot-analizador"
           git config user.email "actions@users.noreply.github.com"
           git add index.html datos.json cartera.json balances.json senales.json plan.json eventos.json $(ls directivos.json 2>/dev/null)
-          git diff --cached --quiet || (git commit -m "Análisis del día" && git pull --rebase && git push)
+          git diff --cached --quiet || (git commit -m "Análisis del día" && git pull --rebase -X theirs && git push)
