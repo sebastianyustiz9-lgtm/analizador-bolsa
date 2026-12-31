@@ -178,6 +178,7 @@ def main():
     for x in O:
         q = Q[x["k"]].iloc[-1]; x["mt"] = {m: None if q[m] != q[m] else int(q[m]) for m in MF.MET}; b = {m: v for m, v in met["mer"][x["k"]].items() if v is not None}; x["mj"] = sorted(([m, round(v, 2)] for m, v in b.items()), key=lambda z: -z[1]) if not x["su"] else None
         print("mercado", x["n"], (x["mj"] or [])[:3], (x["mj"] or [])[-1:], x["mt"])
+    pr["rap"] = MF.rapido(E, [k for k in F if k not in SUELTOS]); [print("rapido", k, v) for k, v in pr["rap"].items()]
     met.pop("mer"); pr["liq"] = LQ; print("liquidado", LQ)
     if len(O) < 25: sys.exit("Pocos mercados")
     (AQUI / "futuros.json").write_text(json.dumps(limpio({"f": max(x["f"] for x in O if x["k"] not in CRIPTO), "m": O, "pr": pr, "reg": reg}), ensure_ascii=False))
