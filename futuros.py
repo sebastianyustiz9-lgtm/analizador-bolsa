@@ -4,7 +4,7 @@ La serie continua de un futuro no lo incluye y mostraría ganancias que nadie ob
 import json, sys, time, datetime as dt
 from pathlib import Path
 import numpy as np, pandas as pd
-from analizador import limpio
+from analizador import limpio, linea, noticias
 AQUI = Path(__file__).parent
 # clave: nombre, grupo, futuro, fondo que lo sigue, código CFTC, contrato chico, dólares por punto de precio
 M = {"SP": ("S&P 500", "Bolsa", "ES=F", "SPY", "13874A", "NES", .5), "NQ": ("Nasdaq 100", "Bolsa", "NQ=F", "QQQ", "209742", "NNQ", .2),
@@ -23,6 +23,7 @@ M = {"SP": ("S&P 500", "Bolsa", "ES=F", "SPY", "13874A", "NES", .5), "NQ": ("Nas
  "AL": ("Algodón", "Alimentos", "CT=F", "CT=F", "033661", "CT", 500), "GV": ("Ganado vacuno", "Alimentos", "LE=F", "LE=F", "057642", "LE", 400), "CE": ("Cerdo", "Alimentos", "HE=F", "HE=F", "054642", "HE", 400),
  "FS": ("Franco suizo", "Monedas", "6S=F", "FXF", "092741", "MSF", 12500), "DC": ("Dólar canadiense", "Monedas", "6C=F", "FXC", "090741", "MCD", 10000), "PM": ("Peso mexicano", "Monedas", "6M=F", "6M=F", "095741", "6M", 500000),
  "NK": ("Nikkei de Japón", "Bolsa", "NKD=F", "NKD=F", "240741", "NKD", 5), "B2": ("Bono de EE. UU. a 2 años", "Bonos", "ZT=F", "SHY", "042601", "ZT", 2000), "B5": ("Bono de EE. UU. a 5 años", "Bonos", "ZF=F", "IEI", "044601", "ZF", 1000)}
+BUSCA = {"NQ": "Nasdaq", "RU": "Russell 2000", "NK": "Nikkei", "OR": "oro", "PL": "plata", "B1": "bonos del Tesoro", "B2": "bonos del Tesoro", "B3": "bonos del Tesoro", "B5": "bonos del Tesoro", "PE": "petróleo WTI", "BR": "petróleo Brent", "ET": "Ethereum", "LI": "libra esterlina", "GV": "ganado", "CE": "carne de cerdo"}
 CRIPTO = [k for k, x in M.items() if x[1] == "Cripto"]
 SUELTOS = [k for k, x in M.items() if x[3].endswith("=F")]   # sin fondo que los siga: el cambio de contrato puede ensuciar la señal; no entran en la prueba
 
@@ -162,8 +163,9 @@ def main():
         if len(d) < 300 or len(f) < 30: print("sin datos", k, len(d), len(f)); continue
         F[k] = d; S[k], N = reglas(d); s = S[k].iloc[-1]; c = d.Close; pf = float(f.Close.iloc[-1]); val = pf * x[6]; v = int(s.sum()); nota = None
         O.append({"k": k, "n": x[0], "g": x[1], "p": pf, "fd": x[3], "ct": x[5], "val": val, "dia": float(N.iloc[-1] / c.iloc[-1]) * val, "peor": float(c.pct_change().iloc[-504:].min()) * val, "sube": float(c.pct_change().iloc[-504:].max()) * val,
-          "a": float(c.iloc[-1] / c.iloc[-253] - 1), "s": [int(s.doce), int(s.tortuga), int(s.medias)], "z": "v" if v == 3 else "r" if v == -3 else "a", "cf": C.get(k), "f": str(d.index[-1].date()), "h": [round(float(z), 4) for z in c.iloc[-252::5]]})
+          "a": float(c.iloc[-1] / c.iloc[-253] - 1), "s": [int(s.doce), int(s.tortuga), int(s.medias)], "z": "v" if v == 3 else "r" if v == -3 else "a", "cf": C.get(k), "f": str(d.index[-1].date()), "m1": float(c.iloc[-1] / c.iloc[-22] - 1), "m3": float(c.iloc[-1] / c.iloc[-64] - 1), "gr": linea(c * (pf / float(c.iloc[-1]))), "h": [round(float(z), 4) for z in c.iloc[-252::5]]})
         print(k, x[0], "precio", round(pf, 4), "contrato", round(val), "día", round(O[-1]["dia"], 1), "12m", round(O[-1]["a"], 3), O[-1]["s"], O[-1]["f"])
+    for x in O: x["nt"] = noticias(x["n"], f'"{BUSCA.get(x["k"], x["n"])}" precio when:7d'); time.sleep(.6)
     rf = yf.download("^IRX", start="2004-01-01", auto_adjust=False, progress=False, multi_level_index=False)["Close"]
     P = {k: v for k, v in F.items() if k not in CRIPTO + SUELTOS}; pr = prueba(P, S, rf); print(json.dumps(limpio({k: v for k, v in pr.items() if k != "r"}))); [print(k, {a: b for a, b in v.items()}) for k, v in pr["r"].items()]
     E = {k: senal(F[k], S[k]) for k in F}; pr["senal"] = prueba_senal(P, E, rf, pr["desde"]); pr["chica"] = prueba_senal(P, E, rf, pr["desde"], riesgo=.25)

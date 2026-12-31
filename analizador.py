@@ -351,9 +351,9 @@ def registrar(emp, precios, ruta, hoy):
 
 # ---------- noticias en español ----------
 ESPANOL = re.compile(r"[¿¡ñ]|\b(de|del|la|el|los|las|en|por|con|una|su|sus|para|tras|y|que|se)\b", re.I)
-def noticias(nombre):
+def noticias(nombre, busca=None):
     import requests
-    q = urllib.parse.quote(f'"{nombre}" acciones when:7d')
+    q = urllib.parse.quote(busca or f'"{nombre}" acciones when:7d')
     try:
         x = ET.fromstring(requests.get(f"https://news.google.com/rss/search?q={q}&hl=es-419&gl=CL&ceid=CL:es-419", timeout=20).content)
         todas = [{"t": i.findtext("title") or "", "u": i.findtext("link")} for i in x.iter("item")]
