@@ -5,6 +5,7 @@ on:
       prueba: {description: Mandar un aviso de prueba, type: boolean, default: false}
   schedule:
     - cron: "52 21 * * 1-5"
+    - cron: "13 1 * * 2-6"   # respaldo
 permissions:
   contents: write
   issues: write
@@ -20,10 +21,11 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -u futuros.py
         env: {DUENO: "${{ github.repository_owner }}"}
+      - run: python analizador.py --pagina
       - run: |
           git config user.name "robot-analizador"
           git config user.email "actions@users.noreply.github.com"
-          git add futuros.json registro_futuros.json $(ls avisos.json 2>/dev/null)
+          git add index.html futuros.json registro_futuros.json $(ls avisos.json 2>/dev/null)
           git diff --cached --quiet || (git commit -m "Futuros del día" && git pull --rebase && git push)
       # El aviso se publica en el repositorio nombrando al dueño: GitHub le manda un correo, y también al teléfono si tiene su aplicación
       - name: Avisar

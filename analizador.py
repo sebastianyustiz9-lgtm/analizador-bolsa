@@ -426,6 +426,28 @@ def fondos(precios=None):
         print("mezcla", fondos.mez)
     return o
 
+def eventos(simbolos, ruta, desde="2026-12-29"):
+    """Dividendos y divisiones de acciones desde que existe la app: sin esto, la cartera de cada persona mostraría pérdidas falsas. {símbolo: [[fecha, dividendo, división]]}"""
+    g = json.loads(ruta.read_text()) if ruta.exists() else {}
+    try:
+        import yfinance as yf
+        L = sorted(set(simbolos))
+        for i in range(0, len(L), 80):
+            d = yf.download(L[i:i+80], start=desde, actions=True, auto_adjust=False, progress=False, threads=True)
+            for s in L[i:i+80]:
+                try: di, sp = d["Dividends"][s].fillna(0), d["Stock Splits"][s].fillna(0)
+                except KeyError: continue
+                q = [[str(f.date()), round(float(di[f]), 6), round(float(sp[f]), 6)] for f in d.index if di[f] or sp[f]]
+                if q: g[s] = sorted({x[0]: x for x in g.get(s, []) + q}.values())
+            time.sleep(1)
+    except Exception as e: print("sin eventos", type(e).__name__, str(e)[:80])
+    ruta.write_text(json.dumps(g)); print("eventos", len(g)); return g
+
+def pagina():
+    """Pone los futuros del día en la página ya publicada, sin repetir todo el análisis."""
+    h = (AQUI / "index.html").read_text(); i = h.index("const D=") + 8; D, _ = json.JSONDecoder().raw_decode(h[i:]); D["fu"] = json.loads((AQUI / "futuros.json").read_text())
+    (AQUI / "index.html").write_text((AQUI / "plantilla.html").read_text().replace("/*DATOS*/null", json.dumps(D, ensure_ascii=False, allow_nan=False).replace("<", "\\u003c"))); print("página al día con futuros del", D["fu"]["f"])
+
 def linea(x):
     """Recorrido de un año en unos 52 puntos de 0 a 99, con su mínimo y máximo: basta para dibujarlo y pesa poco."""
     x = x.dropna().iloc[-253:]; mn, mx = float(x.min()), float(x.max()); y = x.iloc[::-5].iloc[::-1]
@@ -537,11 +559,12 @@ def main():
     for x in hi.get("pru") or []:
         for k in ("azar", "cur", "l"): x.get("co", {}).get("diez", {}).pop(k, None)
     fu = json.loads((AQUI / "futuros.json").read_text()) if (AQUI / "futuros.json").exists() else None
-    d = limpio({"mez": getattr(fondos, "mez", None), "rep": hi.get("rep"), "fu": fu, "plan": pl, "gr": carteras(hi.get("gr"), emp), "ivv": ivv, "rg": rg, "gv": grupo_verde(emp, precios), "maes": MAESTROS, "fo": fo, "pru": hi.get("pru") if HISTORIA_REVISADA else None, "bk": hi.get("bk") or json.loads((AQUI / "berkshire.json").read_text()), "sen": sen, "ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
+    ev = {} if ej else eventos([e["s"] for e in emp] + list(FONDOS) + [x["fd"] for x in (fu or {}).get("m", []) if not x["fd"].endswith("=F")], AQUI / "eventos.json")
+    d = limpio({"ev": ev, "mez": getattr(fondos, "mez", None), "rep": hi.get("rep"), "fu": fu, "plan": pl, "gr": carteras(hi.get("gr"), emp), "ivv": ivv, "rg": rg, "gv": grupo_verde(emp, precios), "maes": MAESTROS, "fo": fo, "pru": hi.get("pru") if HISTORIA_REVISADA else None, "bk": hi.get("bk") or json.loads((AQUI / "berkshire.json").read_text()), "sen": sen, "ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
       "car": {"inicio": c["inicio"], "hist": c["hist"], "pos": list(c["pos"])}})
     js = json.dumps(d, ensure_ascii=False, allow_nan=False)
     sal = AQUI / ("ejemplo.html" if ej else "index.html")
     sal.write_text((AQUI / "plantilla.html").read_text().replace("/*DATOS*/null", js.replace("<", "\\u003c")))
     if not ej: (AQUI / "datos.json").write_text(js)
 
-if __name__ == "__main__": main()
+if __name__ == "__main__": pagina() if "--pagina" in sys.argv else main()
