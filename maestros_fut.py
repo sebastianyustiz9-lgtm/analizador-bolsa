@@ -96,7 +96,9 @@ def comparar(F, S, C, rf, prueba, est):
             if len(h.dropna(how="all")) < 750 or not s: p.append(todos[k].loc[str(y)]); continue
             b = max(s, key=s.get); p.append(t[b].fillna(0) if s[b] > 0 else t[b] * 0)
         mejor[k] = pd.concat(p)
-    o["todos"] = est((cart(todos).fillna(0) + base)[ini:]); o["mejor"] = est((cart(mejor).fillna(0) + base)[ini:])
+    # Acuerdo fuerte: solo se entra si 6 de cada 10 maestros o más van al mismo lado (fijado antes de ver el resultado)
+    voto = {k: Q[k].mean(axis=1) for k in F}; ac = {k: rend(F[k], np.sign(voto[k]).where(voto[k].abs() >= .6, 0).where(voto[k].notna()).to_frame("x"), rf)["x"] for k in prueba}
+    o["acuerdo"] = est((cart(ac).fillna(0) + base)[ini:]); o["todos"] = est((cart(todos).fillna(0) + base)[ini:]); o["mejor"] = est((cart(mejor).fillna(0) + base)[ini:])
     # ¿el ganador de la primera mitad siguió siendo bueno en la segunda?
     n = g = u = 0
     for k in prueba:

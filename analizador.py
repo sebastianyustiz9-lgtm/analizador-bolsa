@@ -391,7 +391,7 @@ def cartera(top, precios, ruta, hoy):
 
 # ---------- fondos ----------
 FONDOS = {"IVV": "Copia el S&P 500", "VOO": "Copia el S&P 500", "SPY": "Copia el S&P 500", "QQQ": "100 grandes del Nasdaq, con mucho peso en tecnología",
- "VTI": "Toda la bolsa de Estados Unidos", "SCHD": "Empresas de Estados Unidos que pagan dividendos", "VXUS": "Todo el mundo menos Estados Unidos", "VT": "Todo el mundo"}
+ "VTI": "Toda la bolsa de Estados Unidos", "SCHD": "Empresas de Estados Unidos que pagan dividendos", "VXUS": "Todo el mundo menos Estados Unidos", "VT": "Todo el mundo", "DBMF": "Futuros, manejados por un fondo"}
 def grupo_verde(emp, precios):
     """Riesgo de comprar todas las verdes por igual. Solo mide riesgo: su ganancia pasada no sirve, porque se eligieron hoy."""
     v = [e for e in emp if e["z"] == "v" and e["s"] in precios]
@@ -418,6 +418,12 @@ def fondos(precios=None):
         x = precios[s].dropna(); an = lambda a: (1 + cambio(x, 12 * a)) ** (1 / a) - 1; ca = x / x.cummax() - 1; m = ca.idxmin()
         o.append({"s": s, "n": n, "co": costo.get(s), "a1": an(1), "a5": an(5), "a10": an(10), "ca": ca.min(), "cy": m.year, "de": x.index[0].year,
           "hi": linea(x), "pr": x.iloc[-1], "hoy": ca.iloc[-1], "s200": x.iloc[-1] / x.iloc[-200:].mean() - 1})
+    # Bolsa con y sin una parte en futuros, desde que existe DBMF; el reparto se mantiene fijo
+    fondos.mez = None
+    if "DBMF" in precios and precios["DBMF"].notna().sum() > 500:
+        r = precios[["IVV", "DBMF"]].dropna().pct_change().dropna(); fondos.mez = {"de": r.index[0].year}
+        for w in (0, .1, .2): c = (1 + r.IVV * (1 - w) + r.DBMF * w - 0).div(1).cumprod(); fondos.mez[str(int(w * 100))] = {"an": float(c.iloc[-1] ** (252 / len(r)) - 1), "ca": float((c / c.cummax() - 1).min())}
+        print("mezcla", fondos.mez)
     return o
 
 def linea(x):
@@ -528,7 +534,7 @@ def main():
     for x in hi.get("pru") or []:
         for k in ("azar", "cur", "l"): x.get("co", {}).get("diez", {}).pop(k, None)
     fu = json.loads((AQUI / "futuros.json").read_text()) if (AQUI / "futuros.json").exists() else None
-    d = limpio({"rep": hi.get("rep"), "fu": fu, "plan": pl, "gr": carteras(hi.get("gr"), emp), "ivv": ivv, "rg": rg, "gv": grupo_verde(emp, precios), "maes": MAESTROS, "fo": fo, "pru": hi.get("pru") if HISTORIA_REVISADA else None, "bk": hi.get("bk") or json.loads((AQUI / "berkshire.json").read_text()), "sen": sen, "ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
+    d = limpio({"mez": getattr(fondos, "mez", None), "rep": hi.get("rep"), "fu": fu, "plan": pl, "gr": carteras(hi.get("gr"), emp), "ivv": ivv, "rg": rg, "gv": grupo_verde(emp, precios), "maes": MAESTROS, "fo": fo, "pru": hi.get("pru") if HISTORIA_REVISADA else None, "bk": hi.get("bk") or json.loads((AQUI / "berkshire.json").read_text()), "sen": sen, "ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
       "car": {"inicio": c["inicio"], "hist": c["hist"], "pos": list(c["pos"])}})
     js = json.dumps(d, ensure_ascii=False, allow_nan=False)
     sal = AQUI / ("ejemplo.html" if ej else "index.html")
