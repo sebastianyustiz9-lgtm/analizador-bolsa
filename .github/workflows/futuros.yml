@@ -6,7 +6,6 @@ on:
   schedule:
     - cron: "52 21 * * 1-5"
     - cron: "13 1 * * 2-6"   # respaldo
-    - cron: "5,35 10 31 12 *"   # prueba
 permissions:
   contents: write
   issues: write

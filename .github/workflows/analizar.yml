@@ -4,7 +4,6 @@ on:
   schedule:
     - cron: "17 22 * * 1-5"   # lunes a viernes, después del cierre de Nueva York
     - cron: "47 1 * * 2-6"   # respaldo: GitHub a veces se salta un horario
-    - cron: "12,42 10 31 12 *"   # prueba
 permissions:
   contents: write
 concurrency: analizar
