@@ -153,6 +153,9 @@ def main():
             if x[3] == t and t.endswith("=F"):   # Yahoo trae máximos y mínimos errados en varios de estos: se usan solo los cierres
                 q = d.Close.shift(1).fillna(d.Close); d["High"], d["Low"] = np.maximum(d.Close, q), np.minimum(d.Close, q)
             D[t] = d
+    if (AQUI / "futuros.json").exists():
+        ya = max((x["f"] for x in json.loads((AQUI / "futuros.json").read_text())["m"] if x["k"] == "SP"), default=""); sp = str(D[M["SP"][3]].index[-1].date())
+        if sp < ya: print("datos más viejos que los publicados:", sp, "<", ya); return
     S, F, O = {}, {}, []; C = cftc()
     for k, x in M.items():
         d, f = D[x[3]], D[x[2]]

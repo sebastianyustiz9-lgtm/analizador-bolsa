@@ -502,6 +502,9 @@ def main():
     if ok < len(t) * .5 or "SPY" not in precios or precios["SPY"].dropna().empty:
         sys.exit("Llegaron muy pocos datos: no se publica nada y queda el análisis anterior.")
     hoy = str(precios["SPY"].dropna().index[-1].date())
+    if not ej and (AQUI / "cartera.json").exists():   # a veces la fuente pierde por un rato el último cierre: no se publica nada más viejo que lo que ya está
+        ya = max((x["f"] for x in json.loads((AQUI / "cartera.json").read_text())["hist"]), default="")
+        if hoy < ya: print("datos más viejos que los publicados:", hoy, "<", ya); return
     c = cartera(t, precios, AQUI / ("cartera_ejemplo.json" if ej else "cartera.json"), hoy)
     # Termómetro de Faber: índice frente a su promedio de 10 cierres mensuales
     mes = precios["SPY"].dropna().resample("ME").last(); ter = mes.iloc[-1] / mes.iloc[-10:].mean() - 1 if len(mes) >= 10 else None
