@@ -306,7 +306,7 @@ def consejo(f, ter):
 
 # ---------- semáforo ----------
 def semaforo(r, ter):
-    """Reglas fijas, sin predicción. Verde: cumple las 7. Amarillo: buena empresa a la que le falta algo. Rojo: no está entre las mejores."""
+    """Siete revisiones extra que se muestran en la ficha. No deciden el color: eso lo hace colorea()."""
     pico = r.normal > 0 and r.pe > 0 and r.marketCap / r.pe > 2 * r.normal
     c = [("Está en el 20% con mejor puntaje", r.lugar >= .8),
       ("No está cara: precio con 50 puntos o más y hasta 35 veces sus ganancias", r.valor >= 50 and not r.pe > 35),
@@ -316,21 +316,27 @@ def semaforo(r, ter):
       ("No se disparó: hasta 15% sobre ese promedio y menos de 60% en un año", r.sobre200 <= .15 and r.r12m < .6),
       ("El mercado general está en alza", ter is not None and ter > 0)]
     c = [[t, bool(v)] for t, v in c]
-    return ("v" if all(v for _, v in c) else "a" if r.lugar >= .8 else "r"), c
+    return "r", c
+
+def colorea(emp):
+    """Verde: la aprueban 2 o más maestros (la regla probada en 14 años, solo EE. UU. y sin O'Neil). Amarillo: 1, o 2 fuera de EE. UU. Rojo: ninguno."""
+    o = [z["id"] for z in MAESTROS].index("oneil")
+    for e in emp:
+        n = sum("0" not in x and "-" not in x for i, x in enumerate(e["co"]) if i != o)
+        e["z"] = "v" if n >= 2 and e["p"] == "Estados Unidos" else "a" if n else "r"
 
 def registrar(emp, precios, ruta, hoy):
     """Anota cada señal verde nueva y mide cómo le va frente al S&P 500."""
     g = json.loads(ruta.read_text()) if ruta.exists() else {"act": [], "todas": []}
     g["todas"] = [x for x in g["todas"] if x["pais"] != "Chile"]
     P = precios.ffill(limit=5); px = lambda s: float(P[s].iloc[-1]) if s in P and pd.notna(P[s].iloc[-1]) else None
-    verdes = [e["s"] for e in emp if e["z"] == "v"]; ult = {}
-    for x in g["todas"]: ult[x["s"]] = x["f"]
+    # "m": señal por maestros. Las que no lo tienen son del puntaje anterior: se siguen midiendo aparte, sin mezclarlas
+    verdes = [e["s"] for e in emp if e["z"] == "v"]; ult = {x["s"]: x["f"] for x in g["todas"] if x.get("m")}
     for e in emp:
-        # Una empresa que parpadea entre verde y amarillo no cuenta dos veces en 90 días
-        abierta = any(x["s"] == e["s"] and not x.get("sal") for x in g["todas"])
-        nueva = e["s"] not in ult or (not abierta and e["s"] not in g["act"] and (dt.date.fromisoformat(hoy) - dt.date.fromisoformat(ult[e["s"]])).days > 90)
+        abierta = any(x["s"] == e["s"] and x.get("m") and not x.get("sal") for x in g["todas"])
+        nueva = e["s"] not in ult or (not abierta and (dt.date.fromisoformat(hoy) - dt.date.fromisoformat(ult[e["s"]])).days > 365)
         if e["z"] == "v" and nueva and px(e["s"]) and px("SPY"):
-            g["todas"].append({"s": e["s"], "n": e["n"], "f": hoy, "p": px(e["s"]), "i": px("SPY"), "pais": e["p"]})
+            g["todas"].append({"s": e["s"], "n": e["n"], "f": hoy, "p": px(e["s"]), "i": px("SPY"), "pais": e["p"], "m": 1})
     g["act"] = verdes; hoy_emp = {e["s"]: e for e in emp}
     for x in g["todas"]:
         # Se relee el precio de la fecha de la señal: así las divisiones de acciones y los dividendos quedan bien contados
@@ -339,6 +345,10 @@ def registrar(emp, precios, ruta, hoy):
             if s in P and P[s].first_valid_index() is not None and P[s].first_valid_index() <= d: x[k] = float(P[s].asof(d))
         if x.get("sal"): continue                      # ya salió: su resultado queda congelado
         if px(x["s"]): x["r"], x["ri"] = px(x["s"]) / x["p"] - 1, px("SPY") / x["i"] - 1
+        if x.get("m"):                                 # como en la prueba: se mide un año completo
+            x["mot"] = []
+            if (dt.date.fromisoformat(hoy) - dt.date.fromisoformat(x["f"])).days >= 365: x["sal"], x["mot"] = hoy, ["cumplió un año"]
+            continue
         e = hoy_emp.get(x["s"]); ser = precios[x["s"]].dropna() if x["s"] in precios else []
         mot = []
         if e and e["lu"] < .6: mot.append("su puntaje bajó del 40% mejor")
@@ -445,7 +455,7 @@ def eventos(simbolos, ruta, desde="2026-12-29"):
 
 def pagina():
     """Pone los futuros del día en la página ya publicada, sin repetir todo el análisis."""
-    h = (AQUI / "index.html").read_text(); i = h.index("const D=") + 8; D, _ = json.JSONDecoder().raw_decode(h[i:]); D["fu"] = json.loads((AQUI / "futuros.json").read_text())
+    h = (AQUI / "index.html").read_text(); i = h.index("const D=") + 8; D, _ = json.JSONDecoder().raw_decode(h[i:]); D["fu"] = json.loads((AQUI / "futuros.json").read_text()); colorea(D["emp"])
     (AQUI / "index.html").write_text((AQUI / "plantilla.html").read_text().replace("/*DATOS*/null", json.dumps(D, ensure_ascii=False, allow_nan=False).replace("<", "\\u003c"))); print("página al día con futuros del", D["fu"]["f"])
 
 def linea(x):
@@ -533,16 +543,17 @@ def main():
     emp = [{"s": r.simbolo, "n": r.nombre, "p": r.pais, "sec": r.sector, "x": r.puntaje, "k": [r[k] for k in PESOS],
       "pr": r.precio, "m": r.currency, "pe": r.pe, "roe": r.roe, "cr": r.crec, "fs": r.fscore if r.sector != "Finanzas" else None, "a": r.r12m, "t": r.r3m, "lu": r.lugar, "ok": razones(r), "ojo": riesgos(r), **dict(zip(("z", "c"), semaforo(r, ter))), **mas(r, precios)}
       for _, r in t[t.puntaje.notna()].iterrows()]
-    if not ej:
-        vistas = [e for e in emp if e["p"] == "Estados Unidos"][:20] + [e for e in emp if e["p"] != "Estados Unidos"][:10]
-        vistas += [e for e in emp if e["z"] == "v" and e not in vistas]
-        for e in vistas: e["nt"] = noticias(e["n"]); time.sleep(1)
     P = precios.ffill()
     mer = [{"n": n, "a": cambio(P[s], 12), "t": cambio(P[s], 3), "c": P[s].dropna().iloc[-1] / P[s].dropna().iloc[-252:].max() - 1}
            for s, n in MERCADOS.items() if s in P and P[s].notna().sum() > 252]
     co, va = consejo(t, ter)
     for e in emp:
         e["co"], e["va"] = co[e["s"]], va.get(e["s"]); e["ap"] = sum("0" not in x and "-" not in x for x in e["co"])
+    colorea(emp)
+    if not ej:
+        vistas = [e for e in emp if e["p"] == "Estados Unidos"][:20] + [e for e in emp if e["p"] != "Estados Unidos"][:10]
+        vistas += [e for e in emp if e["z"] == "v" and e not in vistas]
+        for e in vistas: e["nt"] = noticias(e["n"]); time.sleep(1)
     sen = registrar(emp, precios, AQUI / ("senales_ejemplo.json" if ej else "senales.json"), hoy)
     hi = json.loads((AQUI / "historia.json").read_text()) if (AQUI / "historia.json").exists() else {}
     try: fo = fondos(precios.rename(columns={"SPY": "IVV"}) if ej else None)
