@@ -68,8 +68,9 @@ def comparar(F, S, C, rf, prueba, est):
     for k in prueba:
         p = []; r = R[k]
         for y in range(2010, idx[-1].year + 1):
-            h = r[:f"{y-1}-12-31"]; s = {m: sh(h[m]) for m in MET}; s = {m: v for m, v in s.items() if v is not None}; t = r[str(y)]
-            if len(h.dropna(how="all")) < 750 or not s: p.append(todos[k][str(y)]); continue
+            if not (r.index.year == y).any(): continue
+            h = r[:f"{y-1}-12-31"]; s = {m: sh(h[m]) for m in MET}; s = {m: v for m, v in s.items() if v is not None}; t = r.loc[str(y)]
+            if len(h.dropna(how="all")) < 750 or not s: p.append(todos[k].loc[str(y)]); continue
             b = max(s, key=s.get); p.append(t[b].fillna(0) if s[b] > 0 else t[b] * 0)
         mejor[k] = pd.concat(p)
     o["todos"] = est((cart(todos).fillna(0) + base)[ini:]); o["mejor"] = est((cart(mejor).fillna(0) + base)[ini:])
