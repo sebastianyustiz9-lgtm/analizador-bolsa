@@ -191,7 +191,7 @@ def main():
         if len(d) < 300 or len(f) < 30: print("sin datos", k, len(d), len(f)); continue
         F[k] = d; S[k], N = reglas(d); s = S[k].iloc[-1]; c = d.Close; pf = float(f.Close.iloc[-1]); val = pf * x[6]; v = int(s.sum()); nota = None
         O.append({"k": k, "n": x[0], "g": x[1], "p": pf, "fd": x[3], "ct": x[5], "val": val, "dia": float(N.iloc[-1] / c.iloc[-1]) * val, "peor": float(c.pct_change().iloc[-504:].min()) * val, "sube": float(c.pct_change().iloc[-504:].max()) * val,
-          "a": float(c.iloc[-1] / c.iloc[-253] - 1), "s": [int(s.doce), int(s.tortuga), int(s.medias)], "z": "v" if v == 3 else "r" if v == -3 else "a", "cf": C.get(k), "f": str(d.index[-1].date()), "m1": float(c.iloc[-1] / c.iloc[-22] - 1), "m3": float(c.iloc[-1] / c.iloc[-64] - 1), "gr": linea(c * (pf / float(c.iloc[-1]))), "h": [round(float(z), 4) for z in c.iloc[-252::5]]})
+          "a": float(c.iloc[-1] / c.iloc[-253] - 1), "pf": float(c.iloc[-1]), "s": [int(s.doce), int(s.tortuga), int(s.medias)], "z": "v" if v == 3 else "r" if v == -3 else "a", "cf": C.get(k), "f": str(d.index[-1].date()), "m1": float(c.iloc[-1] / c.iloc[-22] - 1), "m3": float(c.iloc[-1] / c.iloc[-64] - 1), "gr": linea(c * (pf / float(c.iloc[-1]))), "h": [round(float(z), 4) for z in c.iloc[-252::5]]})
         print(k, x[0], "precio", round(pf, 4), "contrato", round(val), "día", round(O[-1]["dia"], 1), "12m", round(O[-1]["a"], 3), O[-1]["s"], O[-1]["f"])
     for x in O: x["nt"] = noticias(x["n"], f'"{BUSCA.get(x["k"], x["n"])}" precio when:7d'); time.sleep(.6)
     rf = yf.download("^IRX", start="2004-01-01", auto_adjust=False, progress=False, multi_level_index=False)["Close"]
