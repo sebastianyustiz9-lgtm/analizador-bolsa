@@ -73,9 +73,9 @@ def senal(d, S):
     elif ops and ops[-1][1] == len(v) - 1 and o[-2]: z["cerro"] = True
     return pd.DataFrame({"p": o, "w": w}, d.index), ops, z
 
-def prueba_senal(P, E, rf, ini, costo=.001):
+def prueba_senal(P, E, rf, ini, costo=.0003, riesgo=1.):
     idx = P["SP"].index; R = pd.DataFrame({k: P[k].Close.pct_change() for k in P}).reindex(idx).fillna(0); rf = rf.reindex(idx).ffill().fillna(0) / 100 / 252
-    W = pd.DataFrame({k: E[k][0].p * E[k][0].w for k in P}).reindex(idx).ffill().fillna(0).shift(2).fillna(0); q = ((W * R.sub(rf, axis=0)).sum(axis=1) + rf - W.diff().abs().sum(axis=1) * costo)[ini:]
+    W = riesgo * pd.DataFrame({k: E[k][0].p * E[k][0].w for k in P}).reindex(idx).ffill().fillna(0).shift(2).fillna(0); q = ((W * R.sub(rf, axis=0)).sum(axis=1) + rf - W.diff().abs().sum(axis=1) * costo)[ini:]
     t = [z for k in P for z in E[k][1] if str(P[k].index[z[0]].date()) >= ini]; g = [z[4] for z in t]; ra = m = 0
     for z in sorted(t, key=lambda z: z[1]): ra = 0 if z[4] > 0 else ra + 1; m = max(m, ra)
     return {**est(q), "ops": len(g), "gan": float(np.mean([x > 0 for x in g])), "mg": float(np.mean([x for x in g if x > 0])), "mp": float(np.mean([x for x in g if x <= 0])), "racha": m, "mit": [est(q[:len(q)//2])["an"], est(q[len(q)//2:])["an"]]}
@@ -133,7 +133,8 @@ def main():
         print(k, x[0], "precio", round(pf, 4), "contrato", round(val), "día", round(O[-1]["dia"], 1), "12m", round(O[-1]["a"], 3), O[-1]["s"], O[-1]["f"])
     rf = yf.download("^IRX", start="2004-01-01", auto_adjust=False, progress=False, multi_level_index=False)["Close"]
     P = {k: v for k, v in F.items() if k != "BT"}; pr = prueba(P, S, rf); print(json.dumps(limpio({k: v for k, v in pr.items() if k != "r"}))); [print(k, {a: b for a, b in v.items()}) for k, v in pr["r"].items()]
-    E = {k: senal(F[k], S[k]) for k in F}; pr["senal"] = prueba_senal(P, E, rf, pr["desde"]); print("señal", {k: v for k, v in pr["senal"].items()})
+    E = {k: senal(F[k], S[k]) for k in F}; pr["senal"] = prueba_senal(P, E, rf, pr["desde"]); pr["chica"] = prueba_senal(P, E, rf, pr["desde"], riesgo=.25)
+    for q, w in (("señal 1%", pr["senal"]), ("señal 0,25%", pr["chica"]), ("señal 1% costo alto", prueba_senal(P, E, rf, pr["desde"], .001)), ("señal 0,25% costo alto", prueba_senal(P, E, rf, pr["desde"], .001, .25)), ("señal 1% sin costo", prueba_senal(P, E, rf, pr["desde"], 0))): print(q, {k: round(v, 3) for k, v in w.items() if k not in ("y", "mit")}, w["mit"])
     for x in O:
         z = E[x["k"]][2]; x["se"] = {**z, **{c: z[c] * x["p"] for c in ("sube", "baja", "e", "sal") if c in z}}; x["n10"] = int(100 / x["dia"]); print("hoy", x["n"], x["se"])
     prac = practica(D, E, "2026-12-30"); año = practica(D, E, str((dt.date.today() - dt.timedelta(days=365))))
