@@ -451,8 +451,10 @@ def portafolio(emp, t, ruta, hoy):
         iO = [m["id"] for m in MAESTROS].index("oneil"); E = [e for e in emp if e["p"] == "Estados Unidos" and e.get("pr")]
         v = [sum(not set(x) & {"0", "-"} for i, x in enumerate(e["co"]) if i != iO) for e in E]
         l = diez([e["s"] for e in E], v, [float(t.at[e["s"], "normal"] / t.at[e["s"], "marketCap"]) if e["s"] in t.index else float("nan") for e in E], [e["sec"] for e in E])
-        if len(l) >= 8 or not g: g = {"mes": hoy[:7], "f": hoy, "l": l}; ruta.write_text(json.dumps(g))
-    return {"l": [s for s in g["l"] if any(e["s"] == s for e in emp)], "f": g["f"]}
+        if len(l) >= 8 or not g:
+            viejas = g.get("hist") or ([{"f": g["f"], "l": g["l"]}] if g.get("l") else [])   # memoria: las listas anteriores no se borran
+            g = {"mes": hoy[:7], "f": hoy, "l": l, "hist": viejas + [{"f": hoy, "l": l}]}; ruta.write_text(json.dumps(g))
+    return {"l": [s for s in g["l"] if any(e["s"] == s for e in emp)], "f": g["f"], "hist": g.get("hist") or [{"f": g["f"], "l": g["l"]}]}
 
 def compras(emp, ruta):
     """Compras de directivos por empresa: [personas distintas, dólares en total, las 4 más grandes]. Bajo 10.000 dólares no cuenta."""
@@ -519,6 +521,10 @@ def main():
     ivv = precios["SPY"].dropna().iloc[-500:]; ivv = [[str(i.date()), round(float(v), 2)] for i, v in ivv.items()]
     compras(emp, AQUI / "directivos.json")
     pl = portafolio(emp, t, AQUI / ("plan_ejemplo.json" if ej else "plan.json"), hoy)
+    def desde_(s, f):   # cambio con dividendos desde el cierre de esa fecha
+        q = P[s].dropna() if s in P else []; q = q[q.index >= f] if len(q) else q; return float(q.iloc[-1] / q.iloc[0] - 1) if len(q) else None
+    for x in pl["hist"]:
+        v = [y for y in (desde_(s, x["f"]) for s in x["l"]) if y is not None]; x["r"], x["i"], x["n"] = float(np.mean(v)) if v else None, desde_("SPY", x["f"]), len(v)
     for x in hi.get("pru") or []:
         for k in ("azar", "cur", "l"): x.get("co", {}).get("diez", {}).pop(k, None)
     fu = json.loads((AQUI / "futuros.json").read_text()) if (AQUI / "futuros.json").exists() else None

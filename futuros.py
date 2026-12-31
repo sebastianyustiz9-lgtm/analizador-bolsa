@@ -86,6 +86,33 @@ def senal(d, S):
     elif ops and ops[-1][1] == len(v) - 1 and o[-2]: z["cerro"] = True
     return pd.DataFrame({"p": o, "w": w}, d.index), ops, z
 
+def aprende(ops, n=8):
+    """Aprender de los errores: con 8 o más señales cerradas en un mercado, solo se sigue si las anteriores ganaron en promedio. Usa solo lo que ya se sabía ese día."""
+    return [len(q := [z[4] for z in ops if z[1] < o[0]]) < n or np.mean(q) > 0 for o in ops]
+
+def filtra(E):
+    o = {}
+    for k, (d, ops, z) in E.items():
+        d = d.copy(); m = np.ones(len(d), bool); si = aprende(ops)
+        for a, b in zip(ops, si):
+            if not b: m[a[0]:a[1]] = False
+        d["p"] = d.p.where(m, 0); o[k] = (d, [a for a, b in zip(ops, si) if b], z)
+    return o
+
+def registro(O, E, F, ruta, hoy):
+    """Memoria: cada señal queda anotada el día que se dio, con su precio y su salida. Después solo se le agrega el resultado; nunca se borra ni se corrige."""
+    g = json.loads(ruta.read_text()) if ruta.exists() else {"ini": hoy, "s": []}; ya = {(x["k"], x["d"]) for x in g["s"]}
+    for x in O:
+        z = x["se"]
+        if z["p"] and z["d"] >= g["ini"] and (x["k"], z["d"]) not in ya:
+            g["s"].append({"k": x["k"], "n": x["n"], "d": z["d"], "an": hoy, "p": z["p"], "e": x["p"], "sal": z["sal"], "ap": x["ap"], "est": "abierta"})
+    for y in g["s"]:
+        if y["est"] != "abierta" or y["k"] not in F: continue
+        c = F[y["k"]].Close; ix = c.index; i = ix.searchsorted(pd.Timestamp(y["d"])); en = min(i + 1, len(c) - 1); op = [q for q in E[y["k"]][1] if str(ix[q[0]].date()) == y["d"] and q[1] < len(c) - 1 or (str(ix[q[0]].date()) == y["d"] and E[y["k"]][0].p.iloc[-2] == 0)]
+        if op: y.update(est="cerrada", g=float(op[0][3]), R=float(op[0][4]), h=str(ix[op[0][1]].date()))
+        else: y["g"] = float(y["p"] * (c.iloc[-1] / c.iloc[en] - 1))
+    ruta.write_text(json.dumps(limpio(g), ensure_ascii=False)); return g
+
 def prueba_senal(P, E, rf, ini, costo=.0003, riesgo=1.):
     idx = P["SP"].index; R = pd.DataFrame({k: P[k].Close.pct_change() for k in P}).reindex(idx).fillna(0); rf = rf.reindex(idx).ffill().fillna(0) / 100 / 252
     W = riesgo * pd.DataFrame({k: E[k][0].p * E[k][0].w for k in P}).reindex(idx).ffill().fillna(0).shift(2).fillna(0); q = ((W * R.sub(rf, axis=0)).sum(axis=1) + rf - W.diff().abs().sum(axis=1) * costo)[ini:]
@@ -123,6 +150,8 @@ def main():
                 d = d[d.index.date < dt.datetime.now(dt.timezone.utc).date()]
                 if k in ("BT", "ET"): LQ[k] = liquidado(d[d.index >= "2018-01-01"])
                 d = d[d.index.dayofweek < 5]
+            if x[3] == t and t.endswith("=F"):   # Yahoo trae máximos y mínimos errados en varios de estos: se usan solo los cierres
+                q = d.Close.shift(1).fillna(d.Close); d["High"], d["Low"] = np.maximum(d.Close, q), np.minimum(d.Close, q)
             D[t] = d
     S, F, O = {}, {}, []; C = cftc()
     for k, x in M.items():
@@ -136,10 +165,13 @@ def main():
     P = {k: v for k, v in F.items() if k not in CRIPTO + SUELTOS}; pr = prueba(P, S, rf); print(json.dumps(limpio({k: v for k, v in pr.items() if k != "r"}))); [print(k, {a: b for a, b in v.items()}) for k, v in pr["r"].items()]
     E = {k: senal(F[k], S[k]) for k in F}; pr["senal"] = prueba_senal(P, E, rf, pr["desde"]); pr["chica"] = prueba_senal(P, E, rf, pr["desde"], riesgo=.25)
     for q, w in (("señal 1%", pr["senal"]), ("señal 0,25%", pr["chica"]), ("señal 1% costo alto", prueba_senal(P, E, rf, pr["desde"], .001)), ("señal 0,25% costo alto", prueba_senal(P, E, rf, pr["desde"], .001, .25)), ("señal 1% sin costo", prueba_senal(P, E, rf, pr["desde"], 0))): print(q, {k: round(v, 3) for k, v in w.items() if k not in ("y", "mit")}, w["mit"])
+    A = filtra(E); pr["aprende"] = prueba_senal(P, A, rf, pr["desde"], riesgo=.25); print("con aprendizaje 0,25%", {k: round(v, 3) for k, v in pr["aprende"].items() if k not in ("y", "mit")}, pr["aprende"]["mit"])
+    a1 = prueba_senal(P, A, rf, pr["desde"]); print("con aprendizaje 1%", {k: round(v, 3) for k, v in a1.items() if k not in ("y", "mit")})
     for x in O:
-        z = E[x["k"]][2]; x["se"] = {**z, **{c: z[c] * x["p"] for c in ("sube", "baja", "e", "sal") if c in z}}; g = [w[4] for w in E[x["k"]][1]]; x["su"] = x["k"] in SUELTOS
+        z = E[x["k"]][2]; x["se"] = {**z, **{c: z[c] * x["p"] for c in ("sube", "baja", "e", "sal") if c in z}}; g = [w[4] for w in E[x["k"]][1]]; x["su"] = x["k"] in SUELTOS; x["ap"] = bool(len(g) < 8 or np.mean(g) > 0)
         x["hi"] = None if x["su"] or len(g) < 10 else [len(g), float(np.mean([w > 0 for w in g])), float(np.mean(g)), int(F[x["k"]].index[252].year)]; print("hoy", x["n"], x["se"]["p"], x["se"]["f"], "historial", x["hi"])
+    reg = registro(O, E, F, AQUI / "registro_futuros.json", max(x["f"] for x in O if x["k"] not in CRIPTO)); print("registro", len(reg["s"]), reg["s"][:3])
     pr["liq"] = LQ; print("liquidado", LQ)
     if len(O) < 25: sys.exit("Pocos mercados")
-    (AQUI / "futuros.json").write_text(json.dumps(limpio({"f": max(x["f"] for x in O if x["k"] not in CRIPTO), "m": O, "pr": pr}), ensure_ascii=False))
+    (AQUI / "futuros.json").write_text(json.dumps(limpio({"f": max(x["f"] for x in O if x["k"] not in CRIPTO), "m": O, "pr": pr, "reg": reg}), ensure_ascii=False))
 if __name__ == "__main__": main()
