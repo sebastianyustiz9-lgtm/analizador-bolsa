@@ -55,6 +55,48 @@ def prueba(P, S, rf, costo=.0005):
     res["sindeuda"] = corre(j, True)[0][ini:]; sp = R.SP.fillna(0)[ini:]; res["sp"] = sp; o = {k: est(r) for k, r in res.items()}; q = res["junta"]; m = q.index[len(q)//2]
     return {"desde": str(ini.date()), "r": o, "cor": float(q.resample("ME").sum().corr(sp.resample("ME").sum())), "pal": float(pal), "mit": [est(q[:m])["an"], est(q[m:])["an"]], "mk": len(P)}
 
+def senal(d, S):
+    """Señal con precio: entra al romper 55 días si el año y los dos promedios van al mismo lado; sale al romper 20 días en contra o a 2N de la entrada.
+    Se decide al cierre y se ejecuta al cierre del día siguiente. Devuelve la posición decidida cada día, las operaciones y el estado de hoy."""
+    c, H, L = d.Close, d.High, d.Low; _, N = tortuga(H.values, L.values, c.values); a, b = H.rolling(55).max().values, L.rolling(55).min().values; x, y = L.rolling(20).min().values, H.rolling(20).max().values
+    v, f = c.values, (S.doce + S.medias).values; p, i0, e, n = 0, 0, 0., 0.; o, w, ops = np.zeros(len(v)), np.zeros(len(v)), []
+    for i in range(1, len(v)):
+        if p and (p * (v[i] - (x if p == 1 else y)[i-1]) < 0 or p * (v[i] - e) < -2 * n):
+            j = min(i + 1, len(v) - 1); ops.append((i0, j, p, p * (v[j] / v[min(i0 + 1, len(v) - 1)] - 1), p * (v[j] - v[min(i0 + 1, len(v) - 1)]) / (2 * n))); p = 0
+        elif not p and N[i] == N[i]:
+            if v[i] > a[i-1] and f[i] == 2: p = 1
+            elif v[i] < b[i-1] and f[i] == -2: p = -1
+            if p: i0, e, n = i, v[i], N[i]
+        o[i] = p; w[i] = .01 * e / n if p else 0
+    z = {"p": int(p), "f": int(f[-1]) if f[-1] == f[-1] else 0, "sube": a[-1] / v[-1], "baja": b[-1] / v[-1]}
+    if p: z.update(d=str(d.index[i0].date()), e=e / v[-1], sal=(max(x[-1], e - 2*n) if p == 1 else min(y[-1], e + 2*n)) / v[-1], g=p * (v[-1] / e - 1), hoy=i0 == len(v) - 1)
+    elif ops and ops[-1][1] == len(v) - 1 and o[-2]: z["cerro"] = True
+    return pd.DataFrame({"p": o, "w": w}, d.index), ops, z
+
+def prueba_senal(P, E, rf, ini, costo=.001):
+    idx = P["SP"].index; R = pd.DataFrame({k: P[k].Close.pct_change() for k in P}).reindex(idx).fillna(0); rf = rf.reindex(idx).ffill().fillna(0) / 100 / 252
+    W = pd.DataFrame({k: E[k][0].p * E[k][0].w for k in P}).reindex(idx).ffill().fillna(0).shift(2).fillna(0); q = ((W * R.sub(rf, axis=0)).sum(axis=1) + rf - W.diff().abs().sum(axis=1) * costo)[ini:]
+    t = [z for k in P for z in E[k][1] if str(P[k].index[z[0]].date()) >= ini]; g = [z[4] for z in t]; ra = m = 0
+    for z in sorted(t, key=lambda z: z[1]): ra = 0 if z[4] > 0 else ra + 1; m = max(m, ra)
+    return {**est(q), "ops": len(g), "gan": float(np.mean([x > 0 for x in g])), "mg": float(np.mean([x for x in g if x > 0])), "mp": float(np.mean([x for x in g if x <= 0])), "racha": m, "mit": [est(q[:len(q)//2])["an"], est(q[len(q)//2:])["an"]]}
+
+def practica(D, E, desde, plata=10000., com=2.5):
+    """Cuenta ficticia con contratos enteros. Se rehace completa cada día desde la fecha de partida. Cada contrato cuesta com dólares al entrar y al salir."""
+    idx = D[M["SP"][3]].index; idx = idx[idx >= desde]; eq, pos, hist, ops, no = plata, {}, [], [], set()
+    Q = {k: (D[M[k][3]].Close.reindex(idx).ffill(), D[M[k][3]].Close.pct_change().reindex(idx).fillna(0), D[M[k][2]].Close.reindex(idx, method="ffill") * M[k][6], E[k][0].p.reindex(idx).ffill(), E[k][0].w.reindex(idx).ffill()) for k in E}
+    for i, t in enumerate(idx):
+        if i:
+            for k, z in pos.items(): g = z["p"] * z["n"] * float(Q[k][2].iloc[i-1]) * float(Q[k][1].iloc[i]); eq += g; z["g"] += g
+            for k in E:
+                q = int(Q[k][3].iloc[i-1]); z = pos.get(k); ant = int(Q[k][3].iloc[i-2]) if i > 1 else int(Q[k][3].iloc[0])
+                if z and q != z["p"]: eq -= com * z["n"]; z["g"] -= com * z["n"]; ops.append({**z, "k": k, "h": str(t.date())}); del pos[k]
+                if q and q != ant and k not in pos and i > 1:
+                    v = float(Q[k][2].iloc[i]); n = int(.01 * eq / (.01 * v / float(Q[k][4].iloc[i-1]))) if eq > 0 else 0
+                    if n: eq -= com * n; pos[k] = {"p": q, "n": n, "d": str(t.date()), "g": -com * n}
+                    else: no.add(k)
+        hist.append([str(t.date()), round(eq, 2)])
+    h = np.array([x[1] for x in hist]); return {"ini": hist[0][0], "v": eq, "pos": [{**z, "k": k} for k, z in pos.items()], "ops": ops[-12:], "nops": len(ops), "gan": sum(z["g"] > 0 for z in ops), "ca": float((h / np.maximum.accumulate(h) - 1).min()), "hist": hist[::max(1, len(hist)//120)], "no": sorted(no)}
+
 def cftc():
     import requests
     o = {}; desde = (dt.date.today() - dt.timedelta(days=1130)).isoformat()
@@ -91,6 +133,11 @@ def main():
         print(k, x[0], "precio", round(pf, 4), "contrato", round(val), "día", round(O[-1]["dia"], 1), "12m", round(O[-1]["a"], 3), O[-1]["s"], O[-1]["f"])
     rf = yf.download("^IRX", start="2004-01-01", auto_adjust=False, progress=False, multi_level_index=False)["Close"]
     P = {k: v for k, v in F.items() if k != "BT"}; pr = prueba(P, S, rf); print(json.dumps(limpio({k: v for k, v in pr.items() if k != "r"}))); [print(k, {a: b for a, b in v.items()}) for k, v in pr["r"].items()]
+    E = {k: senal(F[k], S[k]) for k in F}; pr["senal"] = prueba_senal(P, E, rf, pr["desde"]); print("señal", {k: v for k, v in pr["senal"].items()})
+    for x in O:
+        z = E[x["k"]][2]; x["se"] = {**z, **{c: z[c] * x["p"] for c in ("sube", "baja", "e", "sal") if c in z}}; x["n10"] = int(100 / x["dia"]); print("hoy", x["n"], x["se"])
+    prac = practica(D, E, "2026-12-30"); año = practica(D, E, str((dt.date.today() - dt.timedelta(days=365))))
+    print("práctica", prac["v"], prac["pos"]); print("último año", {k: v for k, v in año.items() if k != "hist"})
     if len(O) < 15: sys.exit("Pocos mercados")
-    (AQUI / "futuros.json").write_text(json.dumps(limpio({"f": max(x["f"] for x in O if x["k"] != "BT"), "m": O, "pr": pr}), ensure_ascii=False))
+    (AQUI / "futuros.json").write_text(json.dumps(limpio({"f": max(x["f"] for x in O if x["k"] != "BT"), "m": O, "pr": pr, "prac": prac, "anio": año}), ensure_ascii=False))
 if __name__ == "__main__": main()
