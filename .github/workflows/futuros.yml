@@ -1,10 +1,13 @@
 name: Futuros
 on:
   workflow_dispatch:
+    inputs:
+      prueba: {description: Mandar un aviso de prueba, type: boolean, default: false}
   schedule:
     - cron: "52 21 * * 1-5"
 permissions:
   contents: write
+  issues: write
 concurrency: analizar
 jobs:
   futuros:
@@ -16,8 +19,21 @@ jobs:
         with: {python-version: "3.12"}
       - run: pip install -r requirements.txt
       - run: python -u futuros.py
+        env: {DUENO: "${{ github.repository_owner }}"}
       - run: |
           git config user.name "robot-analizador"
           git config user.email "actions@users.noreply.github.com"
-          git add futuros.json registro_futuros.json
+          git add futuros.json registro_futuros.json $(ls avisos.json 2>/dev/null)
           git diff --cached --quiet || (git commit -m "Futuros del día" && git pull --rebase && git push)
+      # El aviso se publica en el repositorio nombrando al dueño: GitHub le manda un correo, y también al teléfono si tiene su aplicación
+      - name: Avisar
+        env: {GH_TOKEN: "${{ github.token }}", DUENO: "${{ github.repository_owner }}", PRUEBA: "${{ inputs.prueba }}"}
+        run: |
+          if [ "$PRUEBA" = "true" ]; then
+            printf '@%s\n\nEste es un aviso de prueba. Si te llegó, todo funciona.\n\nCuando un mercado entre en zona de compra, o toque vender, te llegará un correo como este con el precio de entrada, el de salida y cuánto poner como máximo.\n\n[Abrir la app](https://sebastianyustiz9-lgtm.github.io/analizador-bolsa/#futuros)\n' "$DUENO" > cuerpo.md
+            gh issue create -R "$GITHUB_REPOSITORY" -t "Prueba de aviso: así te va a llegar" -F cuerpo.md -a "$DUENO"
+          fi
+          if [ -f correo.json ]; then
+            python -c "import json;m=json.load(open('correo.json'));open('titulo.txt','w').write(m['t'][:200]);open('cuerpo.md','w').write(m['b'])"
+            gh issue create -R "$GITHUB_REPOSITORY" -t "$(cat titulo.txt)" -F cuerpo.md -a "$DUENO"
+          fi

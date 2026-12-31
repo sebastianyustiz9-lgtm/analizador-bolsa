@@ -1,7 +1,7 @@
 """Futuros: tendencia de 19 mercados con tres reglas públicas, posición de los grandes especuladores (CFTC) y prueba histórica.
 Las reglas se miden sobre fondos que siguen a cada futuro, porque su precio ya incluye el costo de cambiar de contrato.
 La serie continua de un futuro no lo incluye y mostraría ganancias que nadie obtuvo. Crea futuros.json."""
-import json, sys, time, datetime as dt
+import json, os, sys, time, datetime as dt
 from pathlib import Path
 import numpy as np, pandas as pd
 from analizador import limpio, linea, noticias
@@ -114,6 +114,34 @@ def registro(O, E, F, ruta, hoy):
         else: y["g"] = float(y["p"] * (c.iloc[-1] / c.iloc[en] - 1))
     ruta.write_text(json.dumps(limpio(g), ensure_ascii=False)); return g
 
+def precio(v): return f"{v:,.{6 if v < .1 else 4 if v < 10 else 2}f}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+def avisos(O, ruta, hoy):
+    """Avisos de compra, venta, baja y «cerca». Cada uno se da una sola vez. Devuelve los de hoy; compra y venta además se mandan por correo."""
+    g = json.loads(ruta.read_text()) if ruta.exists() else []; nu = []; ya = {(a["t"], a["k"], a["s"]) for a in g}
+    def da(t, x, s, **o):
+        if (t, x["k"], s) not in ya: nu.append({"t": t, "k": x["k"], "n": x["n"], "s": s, "f": hoy, "p": x["p"], **o})
+    for x in O:
+        z = x["se"]
+        for a in g:
+            if a["t"] == "compra" and a["k"] == x["k"] and not a.get("fin") and z["p"] != 1: a["fin"] = hoy; da("venta", x, a["s"], e=a["p"])
+        if x["ap"] is False or x["su"]: continue
+        if z["p"] and (pd.Timestamp(hoy) - pd.Timestamp(z["d"])).days <= 4: da("compra" if z["p"] == 1 else "baja", x, z["d"], sal=z["sal"], tope=min(100., .01 * 100 / (x["dia"] / x["val"])), hi=x["hi"])
+        elif not z["p"] and z["f"] == 2 and 0 <= z["sube"] / x["p"] - 1 <= x["dia"] / x["val"]:
+            if not any(a["t"] == "cerca" and a["k"] == x["k"] and (pd.Timestamp(hoy) - pd.Timestamp(a["f"])).days < 14 for a in g): da("cerca", x, hoy, en=z["sube"])
+    ruta.write_text(json.dumps(limpio(g + nu)[-300:], ensure_ascii=False)); return nu
+
+def carta(nu, dueño):
+    """Texto del correo. Solo se manda si hay compra o venta."""
+    c, v, ce = ([a for a in nu if a["t"] == t] for t in ("compra", "venta", "cerca"))
+    if not c and not v: return None
+    li = []
+    for a in c: li.append(f"### Zona de compra: {a['n']}\n- Precio de hoy: **{precio(a['p'])}**\n- Vende si cierra bajo: **{precio(a['sal'])}**\n- Por cada 100 dólares que tengas, pon como máximo **{precio(a['tope'])}**\n" + (f"- Historial: de cada 100 señales aquí, acertó {a['hi'][1]*100:.0f}\n" if a.get("hi") else ""))
+    for a in v: li.append(f"### Hora de vender: {a['n']}\n- Precio de hoy: **{precio(a['p'])}**\n- El aviso de compra fue en {precio(a['e'])}\n")
+    if ce: li.append("Cerca de la zona de compra: " + ", ".join(a["n"] for a in ce) + ".\n")
+    t = " y ".join(([("Zona de compra: " + ", ".join(a["n"] for a in c))] if c else []) + ([("Hora de vender: " + ", ".join(a["n"] for a in v))] if v else []))
+    return {"t": t, "b": f"@{dueño}\n\n" + "\n".join(li) + "\n[Abrir la app](https://sebastianyustiz9-lgtm.github.io/analizador-bolsa/#futuros)\n\nEs una regla igual para todos, no una garantía: la mayoría de las señales pierde poco y unas pocas ganan más. No multipliques tu dinero."}
+
 def prueba_senal(P, E, rf, ini, costo=.0003, riesgo=1.):
     idx = P["SP"].index; R = pd.DataFrame({k: P[k].Close.pct_change() for k in P}).reindex(idx).fillna(0); rf = rf.reindex(idx).ffill().fillna(0) / 100 / 252
     W = riesgo * pd.DataFrame({k: E[k][0].p * E[k][0].w for k in P}).reindex(idx).ffill().fillna(0).shift(2).fillna(0); q = ((W * R.sub(rf, axis=0)).sum(axis=1) + rf - W.diff().abs().sum(axis=1) * costo)[ini:]
@@ -183,8 +211,10 @@ def main():
     for x in O:
         q = Q[x["k"]].iloc[-1]; x["mt"] = {m: None if q[m] != q[m] else int(q[m]) for m in MF.MET}; b = {m: v for m, v in met["mer"][x["k"]].items() if v is not None}; x["mj"] = sorted(([m, round(v, 2)] for m, v in b.items()), key=lambda z: -z[1]) if not x["su"] else None
         print("mercado", x["n"], (x["mj"] or [])[:3], (x["mj"] or [])[-1:], x["mt"])
+    av = avisos(O, AQUI / "avisos.json", next(x["f"] for x in O if x["k"] == "SP")); print("avisos", [(a["t"], a["n"]) for a in av]); m = carta(av, os.environ.get("DUENO", ""))
+    if m: (AQUI / "correo.json").write_text(json.dumps(m, ensure_ascii=False))
     pr["rap"] = MF.rapido(E, [k for k in F if k not in SUELTOS]); [print("rapido", k, v) for k, v in pr["rap"].items()]
     met.pop("mer"); pr["liq"] = LQ; print("liquidado", LQ)
     if len(O) < 25: sys.exit("Pocos mercados")
-    (AQUI / "futuros.json").write_text(json.dumps(limpio({"f": next((x["f"] for x in O if x["k"] == "SP"), max(x["f"] for x in O)), "m": O, "pr": pr, "reg": reg}), ensure_ascii=False))
+    (AQUI / "futuros.json").write_text(json.dumps(limpio({"f": next((x["f"] for x in O if x["k"] == "SP"), max(x["f"] for x in O)), "m": O, "pr": pr, "reg": reg, "av": json.loads((AQUI / "avisos.json").read_text())[-40:]}), ensure_ascii=False))
 if __name__ == "__main__": main()
