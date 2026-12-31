@@ -144,6 +144,16 @@ def foto(tablas, meta, cierre, ajus, cortes, T):
     f["x"] = (X.mul(w).sum(axis=1) / cob).where(cob >= .6 * w.sum())
     return f
 
+REP = {}
+def reparto():
+    o = {}
+    for k, l in REP.items():
+        x = pd.concat(l); c = (1 + x).cumprod(); a = [float((1 + y).prod() - 1) for y in l]; h = len(l) // 2; g = lambda z: float(np.prod([1 + y for y in z]) ** (1 / len(z)) - 1)
+        o[k] = {"an": g(a), "ca": float((c / c.cummax() - 1).min()), "vol": float(x.std() * 252 ** .5), "peor": min(a), "neg": sum(y < 0 for y in a), "m1": g(a[:h]), "m2": g(a[h:]), "gana": None}
+        o[k]["gana"] = sum(y > float((1 + z).prod() - 1) for y, z in zip(a, REP["fondo"])) if "fondo" in REP else None
+        print("reparto", k, {i: round(j, 4) for i, j in o[k].items() if j is not None})
+    return o
+
 def prueba(tablas, meta, cierre, ajus, cortes, spy, hoy, n=20, costo=.001):
     fin_mes = lambda y: spy.loc[:f"{y}-06-30"].index[-1]
     años, antes, r, prev = range(2012, hoy.year + (hoy.month > 6)), set(), [], {}
@@ -176,6 +186,13 @@ def prueba(tablas, meta, cierre, ajus, cortes, spy, hoy, n=20, costo=.001):
         # Lo peor que cayeron juntas dentro del año, con dinero repartido por igual
         w = pd.DataFrame({t: ajus[t].loc[T0:T1] for t in l}).ffill(); w = (w / w.iloc[0]).mean(axis=1); co["diez"]["cur"] = [round(float(x), 4) for x in w.resample("ME").last()]; co["diez"]["cae"] = float((w / w.cummax() - 1).min())
         print("diez", y + 1, len(l), round(co["diez"]["r"], 3), l)
+        # Formas de repartir entre las 10, fijadas antes de ver el resultado. El riesgo se mide con el año anterior a la compra.
+        X = pd.DataFrame({t: ajus[t].loc[T0:T1] for t in l}).ffill(); X = X / X.iloc[0]; vv = pd.Series({t: ajus[t].loc[:T0].iloc[-253:].pct_change().std() for t in l}); vt = pd.Series(dict(zip(f.t, vo)))[l]
+        fo = spy.loc[T0:T1]; fo = fo / fo.iloc[0]
+        for k, w in {"igual": vv * 0 + 1, "riesgo": 1 / vv, "maestros": vt.astype(float)}.items():
+            q4 = (X * (w / w.sum())).sum(axis=1).reindex(fo.index).ffill()
+            for a in ((1.,) if k == "maestros" else (.2, .4, .6, .8, 1.)): REP.setdefault(f"{k}_{int(a*100)}", []).append((a * q4 + (1 - a) * fo).pct_change().dropna())
+        REP.setdefault("fondo", []).append(fo.pct_change().dropna())
         r.append({"co": co, "malu": (f.r < -.2).mean(), "pieu": (f.r < 0).mean(), "ma": ms, "y": y + 1, "m": q.r.mean() - 2 * costo * cam, "u": f.r.mean(), "s": spy[T1] / spy[T0] - 1, "peor": f.tail(n).r.mean(), "emp": len(f)})
         print(y + 1, {k: round(v, 3) for k, v in r[-1].items() if k not in ("ma", "co")}, {k: round(v, 3) for k, v in ms.items()})
     return r
@@ -245,6 +262,6 @@ def main():
     except Exception as e: print("sin grandes", type(e).__name__, e); gr = []
     print("exámenes", len(ex), "grandes", len(gr))
     if len(ex) < 200 or len(r) < 8: sys.exit("Muy pocos datos: queda la versión anterior.")
-    (AQUI / "historia.json").write_text(json.dumps(limpio({"fecha": str(hoy), "ex": ex, "pru": r, "gr": gr}), ensure_ascii=False))
+    (AQUI / "historia.json").write_text(json.dumps(limpio({"fecha": str(hoy), "ex": ex, "pru": r, "rep": reparto(), "gr": gr}), ensure_ascii=False))
 
 if __name__ == "__main__": main()
