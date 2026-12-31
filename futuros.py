@@ -184,5 +184,5 @@ def main():
     pr["rap"] = MF.rapido(E, [k for k in F if k not in SUELTOS]); [print("rapido", k, v) for k, v in pr["rap"].items()]
     met.pop("mer"); pr["liq"] = LQ; print("liquidado", LQ)
     if len(O) < 25: sys.exit("Pocos mercados")
-    (AQUI / "futuros.json").write_text(json.dumps(limpio({"f": max(x["f"] for x in O if x["k"] not in CRIPTO), "m": O, "pr": pr, "reg": reg}), ensure_ascii=False))
+    (AQUI / "futuros.json").write_text(json.dumps(limpio({"f": next((x["f"] for x in O if x["k"] == "SP"), max(x["f"] for x in O)), "m": O, "pr": pr, "reg": reg}), ensure_ascii=False))
 if __name__ == "__main__": main()
