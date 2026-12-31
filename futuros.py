@@ -171,7 +171,14 @@ def main():
         z = E[x["k"]][2]; x["se"] = {**z, **{c: z[c] * x["p"] for c in ("sube", "baja", "e", "sal") if c in z}}; g = [w[4] for w in E[x["k"]][1]]; x["su"] = x["k"] in SUELTOS; x["ap"] = bool(len(g) < 8 or np.mean(g) > 0)
         x["hi"] = None if x["su"] or len(g) < 10 else [len(g), float(np.mean([w > 0 for w in g])), float(np.mean(g)), int(F[x["k"]].index[252].year)]; print("hoy", x["n"], x["se"]["p"], x["se"]["f"], "historial", x["hi"])
     reg = registro(O, E, F, AQUI / "registro_futuros.json", max(x["f"] for x in O if x["k"] not in CRIPTO)); print("registro", len(reg["s"]), reg["s"][:3])
-    pr["liq"] = LQ; print("liquidado", LQ)
+    import maestros_fut as MF
+    met, Q = MF.comparar(F, S, MF.historia_cftc(M), rf, list(P), est); pr["met"] = met
+    for k, v in met["port"].items(): print("maestro", k, {a: round(b, 3) for a, b in v.items() if a != "y"})
+    print("sigue", met["sigue"])
+    for x in O:
+        q = Q[x["k"]].iloc[-1]; x["mt"] = {m: None if q[m] != q[m] else int(q[m]) for m in MF.MET}; b = {m: v for m, v in met["mer"][x["k"]].items() if v is not None}; x["mj"] = sorted(([m, round(v, 2)] for m, v in b.items()), key=lambda z: -z[1]) if not x["su"] else None
+        print("mercado", x["n"], (x["mj"] or [])[:3], (x["mj"] or [])[-1:], x["mt"])
+    met.pop("mer"); pr["liq"] = LQ; print("liquidado", LQ)
     if len(O) < 25: sys.exit("Pocos mercados")
     (AQUI / "futuros.json").write_text(json.dumps(limpio({"f": max(x["f"] for x in O if x["k"] not in CRIPTO), "m": O, "pr": pr, "reg": reg}), ensure_ascii=False))
 if __name__ == "__main__": main()
