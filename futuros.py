@@ -80,23 +80,6 @@ def prueba_senal(P, E, rf, ini, costo=.0003, riesgo=1.):
     for z in sorted(t, key=lambda z: z[1]): ra = 0 if z[4] > 0 else ra + 1; m = max(m, ra)
     return {**est(q), "ops": len(g), "gan": float(np.mean([x > 0 for x in g])), "mg": float(np.mean([x for x in g if x > 0])), "mp": float(np.mean([x for x in g if x <= 0])), "racha": m, "mit": [est(q[:len(q)//2])["an"], est(q[len(q)//2:])["an"]]}
 
-def practica(D, E, desde, plata=10000., com=2.5):
-    """Cuenta ficticia con contratos enteros. Se rehace completa cada día desde la fecha de partida. Cada contrato cuesta com dólares al entrar y al salir."""
-    idx = D[M["SP"][3]].index; idx = idx[idx >= desde]; eq, pos, hist, ops, no = plata, {}, [], [], set()
-    Q = {k: (D[M[k][3]].Close.reindex(idx).ffill(), D[M[k][3]].Close.pct_change().reindex(idx).fillna(0), D[M[k][2]].Close.reindex(idx, method="ffill") * M[k][6], E[k][0].p.reindex(idx).ffill(), E[k][0].w.reindex(idx).ffill()) for k in E}
-    for i, t in enumerate(idx):
-        if i:
-            for k, z in pos.items(): g = z["p"] * z["n"] * float(Q[k][2].iloc[i-1]) * float(Q[k][1].iloc[i]); eq += g; z["g"] += g
-            for k in E:
-                q = int(Q[k][3].iloc[i-1]); z = pos.get(k); ant = int(Q[k][3].iloc[i-2]) if i > 1 else int(Q[k][3].iloc[0])
-                if z and q != z["p"]: eq -= com * z["n"]; z["g"] -= com * z["n"]; ops.append({**z, "k": k, "h": str(t.date())}); del pos[k]
-                if q and q != ant and k not in pos and i > 1:
-                    v = float(Q[k][2].iloc[i]); n = int(.01 * eq / (.01 * v / float(Q[k][4].iloc[i-1]))) if eq > 0 else 0
-                    if n: eq -= com * n; pos[k] = {"p": q, "n": n, "d": str(t.date()), "g": -com * n}
-                    else: no.add(k)
-        hist.append([str(t.date()), round(eq, 2)])
-    h = np.array([x[1] for x in hist]); return {"ini": hist[0][0], "v": eq, "pos": [{**z, "k": k} for k, z in pos.items()], "ops": ops[-12:], "nops": len(ops), "gan": sum(z["g"] > 0 for z in ops), "ca": float((h / np.maximum.accumulate(h) - 1).min()), "hist": hist[::max(1, len(hist)//120)], "no": sorted(no)}
-
 def cftc():
     import requests
     o = {}; desde = (dt.date.today() - dt.timedelta(days=1130)).isoformat()
@@ -136,9 +119,7 @@ def main():
     E = {k: senal(F[k], S[k]) for k in F}; pr["senal"] = prueba_senal(P, E, rf, pr["desde"]); pr["chica"] = prueba_senal(P, E, rf, pr["desde"], riesgo=.25)
     for q, w in (("señal 1%", pr["senal"]), ("señal 0,25%", pr["chica"]), ("señal 1% costo alto", prueba_senal(P, E, rf, pr["desde"], .001)), ("señal 0,25% costo alto", prueba_senal(P, E, rf, pr["desde"], .001, .25)), ("señal 1% sin costo", prueba_senal(P, E, rf, pr["desde"], 0))): print(q, {k: round(v, 3) for k, v in w.items() if k not in ("y", "mit")}, w["mit"])
     for x in O:
-        z = E[x["k"]][2]; x["se"] = {**z, **{c: z[c] * x["p"] for c in ("sube", "baja", "e", "sal") if c in z}}; x["n10"] = int(100 / x["dia"]); print("hoy", x["n"], x["se"])
-    prac = practica(D, E, "2026-12-30"); año = practica(D, E, str((dt.date.today() - dt.timedelta(days=365))))
-    print("práctica", prac["v"], prac["pos"]); print("último año", {k: v for k, v in año.items() if k != "hist"})
+        z = E[x["k"]][2]; x["se"] = {**z, **{c: z[c] * x["p"] for c in ("sube", "baja", "e", "sal") if c in z}}; print("hoy", x["n"], x["se"])
     if len(O) < 15: sys.exit("Pocos mercados")
-    (AQUI / "futuros.json").write_text(json.dumps(limpio({"f": max(x["f"] for x in O if x["k"] != "BT"), "m": O, "pr": pr, "prac": prac, "anio": año}), ensure_ascii=False))
+    (AQUI / "futuros.json").write_text(json.dumps(limpio({"f": max(x["f"] for x in O if x["k"] != "BT"), "m": O, "pr": pr}), ensure_ascii=False))
 if __name__ == "__main__": main()
