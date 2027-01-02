@@ -401,7 +401,8 @@ def cartera(top, precios, ruta, hoy):
 
 # ---------- fondos ----------
 FONDOS = {"IVV": "Copia el S&P 500", "VOO": "Copia el S&P 500", "SPY": "Copia el S&P 500", "QQQ": "100 grandes del Nasdaq, con mucho peso en tecnología",
- "VTI": "Toda la bolsa de Estados Unidos", "SCHD": "Empresas de Estados Unidos que pagan dividendos", "VXUS": "Todo el mundo menos Estados Unidos", "VT": "Todo el mundo", "DBMF": "Futuros, manejados por un fondo"}
+ "VTI": "Toda la bolsa de Estados Unidos", "SCHD": "Empresas de Estados Unidos que pagan dividendos", "VXUS": "Todo el mundo menos Estados Unidos", "VT": "Todo el mundo", "DBMF": "Futuros, manejados por un fondo",
+ "BIL": "Letras del Tesoro de Estados Unidos"}
 def grupo_verde(emp, precios):
     """Riesgo de comprar todas las verdes por igual. Solo mide riesgo: su ganancia pasada no sirve, porque se eligieron hoy."""
     v = [e for e in emp if e["z"] == "v" and e["s"] in precios]

@@ -16,7 +16,7 @@ def nivel(g, x, vieja=0):
 def main():
     import yfinance as yf
     h = (AQUI / "index.html").read_text(); D, _ = json.JSONDecoder().raw_decode(h[h.index("const D=") + 8:])
-    T = [("f", k, n, k) for k, n in EXTRA.items()] + [("f", x["s"], x["n"], x["s"]) for x in D["fo"]]
+    T = [("f", k, n, k) for k, n in EXTRA.items()] + [("f", x["s"], x["n"], x["s"]) for x in D["fo"] if x["s"] not in EXTRA]
     T += [("u", x["k"], x["n"], x["fd"]) for x in D["fu"]["m"] if not x["fd"].endswith("=F")] + [("e", e["s"], e["n"], e["s"]) for e in D["emp"]]
     VI = {x["s"]: x["ca"] or 0 for x in D["fo"]}; L = sorted({t[3] for t in T}); P = []
     for i in range(0, len(L), 60):
