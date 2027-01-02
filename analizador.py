@@ -453,13 +453,13 @@ def eventos(simbolos, ruta, desde="2026-12-29"):
     except Exception as e: print("sin eventos", type(e).__name__, str(e)[:80])
     ruta.write_text(json.dumps(g)); print("eventos", len(g)); return g
 
-def examen():
-    """Lo que la IA aprendió en su examen con toda la historia (examen.py)."""
-    r = AQUI / "examen.json"; return json.loads(r.read_text()) if r.exists() else None
+def examen(n="examen"):
+    """Lo que la IA aprendió en sus exámenes (examen.py y seguro.py)."""
+    r = AQUI / f"{n}.json"; return json.loads(r.read_text()) if r.exists() else None
 
 def pagina():
     """Pone los futuros del día en la página ya publicada, sin repetir todo el análisis."""
-    h = (AQUI / "index.html").read_text(); i = h.index("const D=") + 8; D, _ = json.JSONDecoder().raw_decode(h[i:]); D["fu"] = json.loads((AQUI / "futuros.json").read_text()); colorea(D["emp"]); D["ex"] = examen()
+    h = (AQUI / "index.html").read_text(); i = h.index("const D=") + 8; D, _ = json.JSONDecoder().raw_decode(h[i:]); D["fu"] = json.loads((AQUI / "futuros.json").read_text()); colorea(D["emp"]); D["ex"], D["seg"] = examen(), examen("seguro")
     (AQUI / "index.html").write_text((AQUI / "plantilla.html").read_text().replace("/*DATOS*/null", json.dumps(D, ensure_ascii=False, allow_nan=False).replace("<", "\\u003c"))); print("página al día con futuros del", D["fu"]["f"])
 
 def linea(x):
@@ -575,7 +575,7 @@ def main():
         for k in ("azar", "cur", "l"): x.get("co", {}).get("diez", {}).pop(k, None)
     fu = json.loads((AQUI / "futuros.json").read_text()) if (AQUI / "futuros.json").exists() else None
     ev = {} if ej else eventos([e["s"] for e in emp] + list(FONDOS) + [x["fd"] for x in (fu or {}).get("m", []) if not x["fd"].endswith("=F")], AQUI / "eventos.json")
-    d = limpio({"ex": examen(), "ev": ev, "mez": getattr(fondos, "mez", None), "rep": hi.get("rep"), "fu": fu, "plan": pl, "gr": carteras(hi.get("gr"), emp), "ivv": ivv, "rg": rg, "gv": grupo_verde(emp, precios), "maes": MAESTROS, "fo": fo, "pru": hi.get("pru") if HISTORIA_REVISADA else None, "bk": hi.get("bk") or json.loads((AQUI / "berkshire.json").read_text()), "sen": sen, "ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
+    d = limpio({"ex": examen(), "seg": examen("seguro"), "ev": ev, "mez": getattr(fondos, "mez", None), "rep": hi.get("rep"), "fu": fu, "plan": pl, "gr": carteras(hi.get("gr"), emp), "ivv": ivv, "rg": rg, "gv": grupo_verde(emp, precios), "maes": MAESTROS, "fo": fo, "pru": hi.get("pru") if HISTORIA_REVISADA else None, "bk": hi.get("bk") or json.loads((AQUI / "berkshire.json").read_text()), "sen": sen, "ter": ter, "fecha": hoy, "ejemplo": ej, "revisadas": len(t), "emp": emp, "mer": mer,
       "car": {"inicio": c["inicio"], "hist": c["hist"], "pos": list(c["pos"])}})
     js = json.dumps(d, ensure_ascii=False, allow_nan=False)
     sal = AQUI / ("ejemplo.html" if ej else "index.html")

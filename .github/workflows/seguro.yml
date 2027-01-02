@@ -17,8 +17,9 @@ jobs:
         with: {python-version: "3.12"}
       - run: pip install -r requirements.txt
       - run: python -u seguro.py
+      - run: python analizador.py --pagina
       - run: |
           git config user.name "robot-analizador"
           git config user.email "actions@users.noreply.github.com"
-          git add seguro.json
+          git add seguro.json index.html
           git diff --cached --quiet || (git commit -m "Seguridad de la semana" && git pull --rebase -X theirs && git push)
