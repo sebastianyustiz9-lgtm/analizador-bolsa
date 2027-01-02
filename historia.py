@@ -185,6 +185,13 @@ def prueba(tablas, meta, cierre, ajus, cortes, spy, hoy, n=20, costo=.001):
           "azar": sorted(float(az.choice(dd, min(10, len(dd)), replace=False).mean()) for _ in range(400))[::20]}
         # Lo peor que cayeron juntas dentro del año, con dinero repartido por igual
         w = pd.DataFrame({t: ajus[t].loc[T0:T1] for t in l}).ffill(); w = (w / w.iloc[0]).mean(axis=1); co["diez"]["cur"] = [round(float(x), 4) for x in w.resample("ME").last()]; co["diez"]["cae"] = float((w / w.cummax() - 1).min())
+        # ¿Mejora mezclar maestros y seguridad? Fijado antes de ver el resultado. Seguridad = poca inestabilidad y poca caída hasta ese día
+        es = prom(pct(f.vol, False), pct(f.cai)).fillna(0)
+        for k, ok_, vt_ in (("mezcla", (vo >= 2) & (es >= 50), vo), ("calma", (f.pe >= 1 / 35), 2 + es), ("verdecalma", vo >= 2, 2 + es)):
+            l2 = diez(f.t[ok_], vt_[ok_], f.nor[ok_], f.sec[ok_]); q5 = f[f.t.isin(l2)]; nv = len(set(l2) - prev.get(k, set())) / max(len(l2), 1); prev[k] = set(l2)
+            w = pd.DataFrame({t: ajus[t].loc[T0:T1] for t in l2}).ffill(); w = (w / w.iloc[0]).mean(axis=1)
+            co[k] = {"n": len(l2), "r": q5.r.mean() - 2 * costo * nv if len(l2) else None, "mal": (q5.r < -.2).mean() if len(l2) else None, "pie": (q5.r < 0).mean() if len(l2) else None, "cae": float((w / w.cummax() - 1).min()) if len(l2) else None}
+            print("otra", k, y + 1, len(l2), co[k])
         print("diez", y + 1, len(l), round(co["diez"]["r"], 3), l)
         # Formas de repartir entre las 10, fijadas antes de ver el resultado. El riesgo se mide con el año anterior a la compra.
         X = pd.DataFrame({t: ajus[t].loc[T0:T1] for t in l}).ffill(); X = X / X.iloc[0]; vv = pd.Series({t: ajus[t].loc[:T0].iloc[-253:].pct_change().std() for t in l}); vt = pd.Series(dict(zip(f.t, vo)))[l]
